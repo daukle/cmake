@@ -1,4 +1,5 @@
 local plan = daukle.require("lib/plan")
+local values = daukle.require("lib/values")
 
 local KINDS = {
   EXECUTABLE = { kind = "executable" },
@@ -147,12 +148,26 @@ local function sources_of(target, reply, root)
   return sources
 end
 
-local function defines_of(group)
+--- A `NAME="value"` define as `{ name, path }` when the value is a project file, `{ name, string }`
+--- when it needs no escaping, and as written otherwise, which then blocks.
+local function define_of(text, reply, root)
+  local name, value = string.match(text, '^([%a_][%w_]*)="(.*)"$')
+  if name == nil or string.find(value, '"', 1, true) ~= nil then return text end
+  local is_absolute = string.match(value, "^/") ~= nil or string.match(value, "^%a:/") ~= nil
+  local relative = is_absolute and plan.project_relative(value, reply.source_root, root) or nil
+  if relative ~= nil and string.find(relative, "[,>]") == nil and not values.escapes_cmake(relative) then
+    return { name = name, path = relative }
+  end
+  if values.escapes_cmake(value) then return text end
+  return { name = name, string = value }
+end
+
+local function defines_of(group, reply, root)
   local defines, seen = {}, {}
   for _, define in ipairs(group.defines or {}) do
     if not seen[define.define] then
       seen[define.define] = true
-      defines[#defines + 1] = define.define
+      defines[#defines + 1] = define_of(define.define, reply, root)
     end
   end
   return defines
@@ -216,7 +231,7 @@ local function target_entry(target, reply, root, configuration, imported)
     sources = sources_of(target, reply, root),
     includes = nonempty(include_paths(group, reply, root, false)),
     systemIncludes = nonempty(include_paths(group, reply, root, true)),
-    defines = nonempty(defines_of(group)),
+    defines = nonempty(defines_of(group, reply, root)),
     compileOptions = nonempty(compile_options_of(group, target, reply, configuration)),
     standard = standard,
     extensions = extensions_of(group),

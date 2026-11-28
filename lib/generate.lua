@@ -107,12 +107,23 @@ local function render(spec)
     if #groups > 0 then put(")") end
   end
 
+  --- A define table as one quoted CMake argument: its value a C string literal, a path absolute.
+  local function quoted_define(define)
+    local value = define.string
+    if define.path ~= nil then
+      value = string.format("$<PATH:ABSOLUTE_PATH,NORMALIZE,%s/%s,${CMAKE_CURRENT_SOURCE_DIR}>", spec.root, define.path)
+    end
+    return string.format('"%s=\\"%s\\""', define.name, value)
+  end
+
   local function put_quoted_groups(command, target_name, groups)
     if #groups == 0 then return end
     local words = {}
     for _, group in ipairs(groups) do
       local quoted = {}
-      for index, item in ipairs(group.items) do quoted[index] = string.format('"%s"', item) end
+      for index, item in ipairs(group.items) do
+        quoted[index] = type(item) == "table" and quoted_define(item) or string.format('"%s"', item)
+      end
       words[#words + 1] = group.keyword .. " " .. table.concat(quoted, " ")
     end
     put(string.format("%s(%s %s)", command, target_name, table.concat(words, " ")))
