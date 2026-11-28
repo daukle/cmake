@@ -66,7 +66,6 @@ local function is_below_or_at(path, directory)
   return full == base or string.sub(full, 1, #base + 1) == base .. "/"
 end
 
---- A path strictly below the build root, relative to it with `/` separators, else nil.
 local function build_relative(path, build_root)
   local full, base = plan.normalised(path), plan.normalised(build_root)
   if string.sub(full, 1, #base + 1) ~= base .. "/" then return nil end
@@ -110,8 +109,6 @@ local function name_lists_of(test, blockers)
   return lists
 end
 
---- One argument as the manifest carries it: a project file as `{ path }`, a path in the build as
---- `{ build }` keeping a trailing `/` as written, anything else as text.
 local function argument_of(text, test, reply, root, blockers)
   if is_absolute(text) then
     local in_build = build_relative(text, reply.build_root)

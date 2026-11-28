@@ -28,7 +28,8 @@ local function visibility_groups(private, public, interface)
   return groups
 end
 
---- The distinct build directories the tests run in, in the order they are first used.
+--- @implNote CMake creates a binary directory only for `add_subdirectory`, which the flattened build
+--- has none of, so each directory a test runs in is created by the generated file itself.
 local function build_directories_of(tests)
   local directories, seen = {}, {}
   for _, test in ipairs(tests) do

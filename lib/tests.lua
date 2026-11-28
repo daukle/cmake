@@ -36,12 +36,26 @@ local function checked_test_target(value, at, executables)
   return value
 end
 
+local function names_the_build_root(path)
+  for segment in string.gmatch(path, "[^/]+") do
+    if segment ~= "." then return false end
+  end
+  return true
+end
+
+local function checked_build_path(path, key, plural, singular)
+  values.path_list({ path }, key, plural, singular)
+  if names_the_build_root(path) then
+    error(string.format('"%s" names the build root itself with "%s", which is the default working directory of ctest, so omit it',
+                        key, path), 0)
+  end
+  return path
+end
+
 local function is_build_directory(value)
   return type(value) == "table" and type(value.build) == "string"
 end
 
---- A test's working directory: a project directory as a string, or `{ build = "<dir>" }`, a
---- directory of the build, which the generated build creates before the tests run.
 local function checked_working_directory(value, at)
   if value == nil then return nil end
   local key = at .. ".workingDirectory"
@@ -52,7 +66,7 @@ local function checked_working_directory(value, at)
                             .. ' and it holds "%s"', key, tostring(other)), 0)
       end
     end
-    return { build = values.path_list({ value.build }, key, "directories", "directory")[1] }
+    return { build = checked_build_path(value.build, key, "directories", "directory") }
   end
   if type(value) ~= "string" then
     error(string.format('%s must be a directory as a string or { build = "..." }, not a %s', key,
@@ -98,7 +112,7 @@ local function check_argument(argument, key)
   elseif is_argument_table(argument, "path") then
     values.path_list({ argument.path }, key, "paths", "path")
   elseif is_argument_table(argument, "build") then
-    values.path_list({ argument.build }, key, "paths", "path")
+    checked_build_path(argument.build, key, "paths", "path")
   elseif type(argument) == "table" then
     error(string.format('%s holds a table, and an argument table is { path = "..." } or { build = "..." }'
                         .. ' and nothing else', key), 0)
@@ -108,8 +122,6 @@ local function check_argument(argument, key)
   end
 end
 
---- A test's arguments: each a string, passed as written, `{ path = "..." }`, a project file the
---- generated build spells from the project root, or `{ build = "..." }`, a path in its build.
 local function checked_args(value, at)
   local key = at .. ".args"
   if value == nil then return {} end
