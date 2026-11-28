@@ -38,18 +38,26 @@ local function is_fetched(target, reply)
   return string.find(full, "/_deps/", 1, true) ~= nil
 end
 
+--- What blocks compiling one source, or nil.
+local function source_blocker(target, source, where, reply, root)
+  local relative = plan.project_relative(source.path, reply.source_root, root)
+  if source.isGenerated then
+    return blocker(target.name, where, string.format('compiles the generated source "%s"',
+                   relative or source.path), LOGIC_ROW)
+  elseif relative == nil then
+    return blocker(target.name, where, string.format('compiles "%s", outside the project', source.path),
+                   TARGETS_ROW)
+  elseif is_build_output(relative) then
+    return blocker(target.name, where, string.format('compiles "%s", which a configure wrote'
+                   .. ' and nothing regenerates', relative), LOGIC_ROW)
+  end
+  return nil
+end
+
 local function source_blockers(target, where, reply, root, out)
   for _, source in ipairs(target.sources or {}) do
-    local relative = plan.project_relative(source.path, reply.source_root, root)
-    if source.isGenerated then
-      out[#out + 1] = blocker(target.name, where, string.format('compiles the generated source "%s"',
-                              relative or source.path), LOGIC_ROW)
-    elseif relative == nil then
-      out[#out + 1] = blocker(target.name, where, string.format('compiles "%s", outside the project',
-                              source.path), TARGETS_ROW)
-    elseif is_build_output(relative) then
-      out[#out + 1] = blocker(target.name, where, string.format('compiles "%s", which a configure wrote'
-                              .. ' and nothing regenerates', relative), LOGIC_ROW)
+    if plan.object_library_of(source, reply) == nil then
+      out[#out + 1] = source_blocker(target, source, where, reply, root)
     end
   end
 end

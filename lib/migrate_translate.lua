@@ -163,6 +163,24 @@ local function nonempty(list)
   return list
 end
 
+local function contains(list, wanted)
+  for _, item in ipairs(list) do
+    if item == wanted then return true end
+  end
+  return false
+end
+
+--- The project object libraries whose objects the target compiles, as `$<TARGET_OBJECTS>` gives
+--- them: a link carries the same objects.
+local function object_libraries_compiled_by(target, reply)
+  local libraries = {}
+  for _, source in ipairs(target.sources or {}) do
+    local library = plan.object_library_of(source, reply)
+    if library ~= nil and not contains(libraries, library) then libraries[#libraries + 1] = library end
+  end
+  return libraries
+end
+
 --- A target's links split by where each name comes from, imported names recorded per namespace.
 local function links_of(target, reply, imported)
   local links, system = {}, {}
@@ -179,6 +197,9 @@ local function links_of(target, reply, imported)
     elseif link.fragment ~= nil then
       system[#system + 1] = link.fragment
     end
+  end
+  for _, library in ipairs(object_libraries_compiled_by(target, reply)) do
+    if not contains(links, library) then links[#links + 1] = library end
   end
   return links, system
 end
