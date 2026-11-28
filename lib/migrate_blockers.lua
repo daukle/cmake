@@ -77,7 +77,7 @@ end
 local function escaped_values_blockers(entry, where, out)
   for _, key in ipairs({ "defines", "compileOptions", "includes" }) do
     for _, value in ipairs(entry[key] or {}) do
-      if values.escapes_cmake(value) then
+      if type(value) == "string" and values.escapes_cmake(value) then
         out[#out + 1] = blocker(entry.name, where, string.format('carries "%s", which holds a character'
                                 .. ' daukle/cmake refuses in a generated file', value), REQUIREMENTS_ROW)
       end
