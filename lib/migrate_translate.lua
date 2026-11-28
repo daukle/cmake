@@ -270,4 +270,4 @@ local function translate(reply, root, configuration, root_text, cmake_version)
            dropped = dropped }
 end
 
-return { translate = translate }
+return { translate = translate, UNVERSIONED = UNVERSIONED }
