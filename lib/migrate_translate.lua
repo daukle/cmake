@@ -239,6 +239,9 @@ local function translate(reply, root, configuration, root_text, cmake_version)
   end
   local config = { version = cmake_version, language = language_of(reply),
                    minimumRequired = minimum_required_of(root_text), targets = targets }
+  for _, target in pairs(reply.targets) do
+    if plan.is_dashboard_target(target) then config.dashboard = true end
+  end
   local packages = find_packages_of(imported)
   if #packages > 0 then config.findPackages = packages end
   local dropped = {}

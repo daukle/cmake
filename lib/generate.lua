@@ -28,6 +28,18 @@ local function render(spec)
     return string.format('"${CMAKE_CURRENT_SOURCE_DIR}/%s/%s"', spec.root, relative)
   end
 
+  --- @implNote CMake's own CTest module runs with the project as its source directory, because it
+  --- reads `CTestConfig.cmake`, `DartConfig.cmake` and the version control directory from there and
+  --- names it as the directory a dashboard updates; the block keeps both variables from leaking.
+  local function put_dashboard()
+    put("block(SCOPE_FOR VARIABLES)")
+    put(string.format('  get_filename_component(PROJECT_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/%s" ABSOLUTE)',
+                      spec.root))
+    put('  set(CMAKE_CURRENT_SOURCE_DIR "${PROJECT_SOURCE_DIR}")')
+    put("  include(CTest)")
+    put("endblock()")
+  end
+
   --- @implNote CONFIGURE_DEPENDS re-globs at build time. Without it a new
   --- source file is invisible until someone reconfigures, which this project
   --- has on record as a trap rather than a preference.
@@ -169,6 +181,11 @@ local function render(spec)
   put(string.format("project(%s%s LANGUAGES %s)", spec.project_name, version, spec.cmake_language))
   put(compiler_report(spec.cmake_language))
   put("")
+
+  if spec.dashboard then
+    put_dashboard()
+    put("")
+  end
 
   if #spec.dependencies > 0 then
     put("include(FetchContent)")
