@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(objects LANGUAGES C)
+add_library(common OBJECT common.c)
+target_compile_definitions(common PUBLIC FROM_COMMON)
+add_executable(by_objects main.c $<TARGET_OBJECTS:common>)
+add_executable(by_link main.c)
+target_link_libraries(by_link PRIVATE common)

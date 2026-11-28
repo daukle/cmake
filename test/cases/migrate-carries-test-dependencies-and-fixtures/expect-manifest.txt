@@ -1,0 +1,9 @@
+name = "prepare"
+fixturesSetup = ["data"]
+
+name = "uses"
+depends = ["prepare"]
+fixturesRequired = ["data"]
+
+name = "cleanup"
+fixturesCleanup = ["data"]

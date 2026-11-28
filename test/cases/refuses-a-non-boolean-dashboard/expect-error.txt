@@ -1,0 +1,1 @@
+"dashboard" must be true or false, not a string

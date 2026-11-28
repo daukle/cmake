@@ -1,0 +1,7 @@
+name = "by_objects"
+links = ["common"]
+!defines
+
+name = "by_link"
+links = ["common"]
+defines = ["FROM_COMMON"]

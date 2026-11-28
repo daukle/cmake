@@ -1,0 +1,31 @@
+schema = 1
+project = "example/app"
+version = "1.0.0"
+
+[modules]
+
+[plugins]
+cmake = "./plugins/cmake"
+
+[toolchains.cmake]
+version = "4.4"
+testArgs = ["-R", "^uses$"]
+
+  [[toolchains.cmake.tests]]
+  name          = "prepare"
+  target        = "app"
+  args          = ["create"]
+  fixturesSetup = ["data"]
+
+  [[toolchains.cmake.tests]]
+  name             = "uses"
+  target           = "app"
+  args             = ["check"]
+  depends          = ["prepare"]
+  fixturesRequired = ["data"]
+
+  [[toolchains.cmake.tests]]
+  name            = "cleanup"
+  target          = "app"
+  args            = ["remove"]
+  fixturesCleanup = ["data"]
