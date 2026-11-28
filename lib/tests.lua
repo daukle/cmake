@@ -3,7 +3,11 @@ local values = daukle.require("lib/values")
 local TEST_KEYS = {
   name = true, target = true, args = true,
   workingDirectory = true, labels = true, timeout = true, willFail = true,
+  depends = true, fixturesSetup = true, fixturesRequired = true, fixturesCleanup = true,
 }
+
+--- The test's keys that each hold a list of test or fixture names, in the order they render.
+local NAME_LIST_KEYS = { "depends", "fixturesSetup", "fixturesRequired", "fixturesCleanup" }
 
 --- The lifecycle task `tests` run through, which a target of the same name would also claim.
 local TEST_TASK = "test"
@@ -64,6 +68,18 @@ local function checked_timeout(value, at)
   return string.format("%d", value)
 end
 
+--- @implNote each name is one word, because the names are joined with ";" into one CMake list.
+local function checked_names(value, at, key)
+  local list = values.cmake_text_list(value, at .. "." .. key, "names", "name") or {}
+  for _, name in ipairs(list) do
+    if string.match(name, "^[%w_%.%-]+$") == nil then
+      error(string.format('%s.%s holds "%s", and a name in it holds only letters, digits, ".", "_"'
+                          .. ' and "-"', at, key, name), 0)
+    end
+  end
+  return list
+end
+
 local function checked_will_fail(value, at)
   if value ~= nil and type(value) ~= "boolean" then
     error(string.format('%s.willFail must be true or false, not a %s', at, type(value)), 0)
@@ -118,6 +134,7 @@ local function tests_of(config, targets)
       timeout = checked_timeout(entry.timeout, at),
       willFail = checked_will_fail(entry.willFail, at),
     }
+    for _, key in ipairs(NAME_LIST_KEYS) do out[index][key] = checked_names(entry[key], at, key) end
   end
   return out
 end

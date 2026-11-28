@@ -1,5 +1,12 @@
 local RUNTIME_DIRECTORY = "bin"
 
+local NAME_LIST_PROPERTIES = {
+  { key = "depends", property = "DEPENDS" },
+  { key = "fixturesSetup", property = "FIXTURES_SETUP" },
+  { key = "fixturesRequired", property = "FIXTURES_REQUIRED" },
+  { key = "fixturesCleanup", property = "FIXTURES_CLEANUP" },
+}
+
 --- The line that names the compiler a configure used: id, version and path.
 --- @implNote CMake prints "The C compiler identification is ..." only on the
 --- configure that detects the compiler and caches it, so every later run's log,
@@ -26,6 +33,18 @@ local function render(spec)
   local function put(line) out[#out + 1] = line end
   local function source_path(relative)
     return string.format('"${CMAKE_CURRENT_SOURCE_DIR}/%s/%s"', spec.root, relative)
+  end
+
+  --- @implNote CMake's own CTest module runs with the project as its source directory, because it
+  --- reads `CTestConfig.cmake`, `DartConfig.cmake` and the version control directory from there and
+  --- names it as the directory a dashboard updates; the block keeps both variables from leaking.
+  local function put_dashboard()
+    put("block(SCOPE_FOR VARIABLES)")
+    put(string.format('  get_filename_component(PROJECT_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/%s" ABSOLUTE)',
+                      spec.root))
+    put('  set(CMAKE_CURRENT_SOURCE_DIR "${PROJECT_SOURCE_DIR}")')
+    put("  include(CTest)")
+    put("endblock()")
   end
 
   --- @implNote CONFIGURE_DEPENDS re-globs at build time. Without it a new
@@ -64,6 +83,12 @@ local function render(spec)
     end
     if test.timeout ~= nil then properties[#properties + 1] = "TIMEOUT " .. test.timeout end
     if test.willFail then properties[#properties + 1] = "WILL_FAIL ON" end
+    for _, list in ipairs(NAME_LIST_PROPERTIES) do
+      local names = test[list.key] or {}
+      if #names > 0 then
+        properties[#properties + 1] = string.format('%s "%s"', list.property, table.concat(names, ";"))
+      end
+    end
     if #properties > 0 then
       put(string.format("set_tests_properties(%s PROPERTIES %s)", test.name,
                         table.concat(properties, " ")))
@@ -169,6 +194,11 @@ local function render(spec)
   put(string.format("project(%s%s LANGUAGES %s)", spec.project_name, version, spec.cmake_language))
   put(compiler_report(spec.cmake_language))
   put("")
+
+  if spec.dashboard then
+    put_dashboard()
+    put("")
+  end
 
   if #spec.dependencies > 0 then
     put("include(FetchContent)")

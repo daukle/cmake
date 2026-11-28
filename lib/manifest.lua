@@ -121,6 +121,13 @@ local function minimum_required_of(value, cmake_version)
   return value
 end
 
+local function dashboard_of(value)
+  if value ~= nil and type(value) ~= "boolean" then
+    error(string.format('"dashboard" must be true or false, not a %s', type(value)), 0)
+  end
+  return value == true
+end
+
 local function reject_unknown_keys(config)
   for key in pairs(config) do
     if targets.KNOWN_KEYS[key] == nil then
@@ -209,6 +216,7 @@ local function read(context)
     buildArgs = values.string_list(config.buildArgs, "buildArgs", "arguments", "argument"),
     runArgs = values.string_list(config.runArgs, "runArgs", "arguments", "argument"),
     tests = tests.tests_of(config, project_targets),
+    dashboard = dashboard_of(config.dashboard),
     testArgs = values.string_list(config.testArgs, "testArgs", "arguments", "argument"),
     dependencies = dependencies,
     findPackages = found,

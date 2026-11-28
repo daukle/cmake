@@ -1,0 +1,1 @@
+daukle case: the project CTestConfig.cmake was read
