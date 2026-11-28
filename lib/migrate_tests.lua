@@ -59,23 +59,28 @@ local function blocker(test, why)
   return { construct = test.name, where = "CMakeLists.txt", why = why, surface = TESTING_ROW }
 end
 
---- @implNote ctest's default working directory is the build directory, which differs between
---- the read and the new build, so only a directory the project chose is carried.
-local function is_below_or_at(path, directory)
-  local full, base = plan.normalised(path), plan.normalised(directory)
-  return full == base or string.sub(full, 1, #base + 1) == base .. "/"
+local function is_build_root(path, build_root)
+  return plan.normalised(path) == plan.normalised(build_root)
+end
+
+local function build_relative(path, build_root)
+  local full, base = plan.normalised(path), plan.normalised(build_root)
+  if string.sub(full, 1, #base + 1) ~= base .. "/" then return nil end
+  return string.sub(full, #base + 2)
 end
 
 local function working_directory_of(test, reply, root)
   local directory = property_of(test, "WORKING_DIRECTORY")
-  if directory == nil or plan.normalised(directory) == plan.normalised(reply.build_root) then return nil, nil end
-  if is_below_or_at(directory, reply.build_root) then
-    return nil, 'runs in its own build directory "' .. directory .. '", which the flattened build does not have'
-  end
-  local relative = plan.project_relative(directory, reply.source_root, root)
-  if relative == nil or string.sub(relative, 1, 6) == "build/" then
+  if directory == nil or is_build_root(directory, reply.build_root) then return nil, nil end
+  local in_build = build_relative(directory, reply.build_root)
+  local relative = in_build or plan.project_relative(directory, reply.source_root, root)
+  if relative == nil or (in_build == nil and string.sub(relative, 1, 6) == "build/") then
     return nil, 'runs in "' .. directory .. '", outside the project'
   end
+  if values.escapes_cmake(relative) then
+    return nil, 'runs in "' .. directory .. '", which holds a character daukle/cmake refuses in a generated file'
+  end
+  if in_build ~= nil then return { build = in_build }, nil end
   return relative, nil
 end
 
@@ -104,20 +109,31 @@ local function name_lists_of(test, blockers)
   return lists
 end
 
---- One argument as the manifest carries it: a project file as `{ path }`, anything else as text.
+local function refused_in_path(text, test, blockers)
+  if not values.escapes_cmake(text) then return false end
+  blockers[#blockers + 1] = blocker(test, 'passes "' .. text .. '", which holds a'
+                                    .. ' character daukle/cmake refuses in a generated file')
+  return true
+end
+
 local function argument_of(text, test, reply, root, blockers)
   if is_absolute(text) then
-    if is_below_or_at(text, reply.build_root) then
+    local in_build = build_relative(text, reply.build_root)
+    if in_build ~= nil then
+      if refused_in_path(in_build, test, blockers) then return text end
+      return { build = in_build .. (string.match(text, "[/\\]$") ~= nil and "/" or "") }
+    end
+    if is_build_root(text, reply.build_root) then
       blockers[#blockers + 1] = blocker(test, 'passes "' .. text .. '", which lies in the old build')
       return text
     end
     local relative = plan.project_relative(text, reply.source_root, root)
-    if relative ~= nil then return { path = relative } end
+    if relative ~= nil then
+      if refused_in_path(relative, test, blockers) then return text end
+      return { path = relative }
+    end
   end
-  if values.escapes_cmake(text) then
-    blockers[#blockers + 1] = blocker(test, 'passes "' .. text .. '", which holds a'
-                                      .. ' character daukle/cmake refuses in a generated file')
-  end
+  refused_in_path(text, test, blockers)
   return text
 end
 
@@ -164,15 +180,23 @@ end
 local function plan_arguments(args)
   local words = {}
   for _, argument in ipairs(args) do
-    words[#words + 1] = type(argument) == "table" and ("project:" .. argument.path) or argument
+    if type(argument) ~= "table" then
+      words[#words + 1] = argument
+    elseif argument.build ~= nil then
+      words[#words + 1] = "build:" .. argument.build
+    else
+      words[#words + 1] = "project:" .. argument.path
+    end
   end
   return words
 end
 
 --- The plan's line for one test, the same on both sides of the proof.
 local function plan_line(test)
+  local directory = test.workingDirectory
+  if type(directory) == "table" then directory = "build:" .. directory.build end
   local line = string.format("test %s %s args=%s directory=%s labels=%s timeout=%s will-fail=%s", test.name,
-                             test.target, table.concat(plan_arguments(test.args), " "), test.workingDirectory or "-",
+                             test.target, table.concat(plan_arguments(test.args), " "), directory or "-",
                              table.concat(test.labels, ";"),
                              test.timeout ~= nil and string.format("%d", test.timeout) or "-",
                              test.willFail and "yes" or "no")

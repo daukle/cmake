@@ -1,0 +1,1 @@
+"tests[1].args" may not climb out of the build directory, and "../outside" does

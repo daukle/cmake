@@ -59,13 +59,14 @@ local function cmake_text_list(value, key, plural, singular)
   return list
 end
 
-local function path_list(value, key, plural, singular)
+--- @param within what a path may not climb out of, "the project" unless the caller says otherwise
+local function path_list(value, key, plural, singular, within)
   local list = cmake_text_list(value, key, plural, singular)
   if list == nil then return nil end
   for index = 1, #list do
     if climbs_out(list[index]) then
-      error(string.format('"%s" may not climb out of the project, and "%s" does',
-                          key, list[index]), 0)
+      error(string.format('"%s" may not climb out of %s, and "%s" does',
+                          key, within or "the project", list[index]), 0)
     end
   end
   return list

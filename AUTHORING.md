@@ -363,8 +363,13 @@ target = "checks"
 args   = ["--fast"]
 ```
 
+A test argument is a string passed as written, `{ path = "data/in.txt" }` for a project file, or
+`{ build = "tests/out/" }` for a path in the build directory, which the generated build spells from
+its own root; a trailing `/` is kept. Neither table may climb out with `..`.
+
 A test's `name` holds letters, digits, `.`, `_` and `-`, and two tests may not share one. A test
-may also set `workingDirectory` (a directory in the project; ctest's default is the build
+may also set `workingDirectory` (a directory in the project, or `{ build = "tests" }` for a
+directory of the build, which the generated build creates; ctest's default is the build
 directory), `labels` (words that `testArgs = ["-L", "fast"]` selects by), `timeout` (whole
 seconds) and `willFail` (the test passes when the program fails). A target
 called `test` already owns the task `cmake:test`, so a project with one keeps it and gets no test
@@ -394,7 +399,7 @@ multi-config generator does the reverse.
 
 ## Tests
 
-`test/run.sh` runs every directory under `test/cases/` against a real daukle, because this
+`test/cases.sh` runs every directory under `test/cases/` against a real daukle, because this
 plugin's output is a generated file daukle writes and a real CMake consumes, and a stub of either
 would be testing the stub.
 
@@ -405,20 +410,26 @@ would be testing the stub.
 - a case whose `expected/` is empty is a failure, not a pass
 - a case with `setup.sh` runs it in the sandbox first, so a manifest can carry a digest of
   something the case builds at test time rather than one committed beside it
+- a case with a `migrate` marker holds a CMake project instead of a manifest: it runs `daukle migrate`
+  against the plugin served from a local catalog and asserts `expect-exit.txt` (0 migrated and
+  proved, 3 blocked, 4 the proof failed), `expect-output.txt`, and `expect-manifest.txt`, whose
+  paragraphs must each appear within one table of the written `daukle.toml` (a `!` line must not);
+  `after-migrate` then runs each listed task on the migrated project and checks
+  `expect-after-output.txt`
 
 A fixture a case digests must be written **outside** the sandbox, because daukle refuses a
 generated file that carries the project root and the url lands in `CMakeLists.txt` verbatim. The
 root is matched as a substring, so a name merely suffixed with the sandbox's still carries it.
 
 ```sh
-DAUKLE=/path/to/daukle sh test/run.sh
+DAUKLE=/path/to/daukle sh test/cases.sh
 ```
 
 The task cases provision a real CMake and need a compiler on the host, so they run by default only
 on Linux. Elsewhere they are opt-in:
 
 ```sh
-DAUKLE=/path/to/daukle DAUKLE_CMAKE_E2E=1 sh test/run.sh
+DAUKLE=/path/to/daukle DAUKLE_CMAKE_E2E=1 sh test/cases.sh
 ```
 
 **Read the skip count, not only the failure count.** A skip that is invisible in a summary is a
