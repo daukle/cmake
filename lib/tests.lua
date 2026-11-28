@@ -36,13 +36,46 @@ local function checked_test_target(value, at, executables)
   return value
 end
 
+local function names_the_build_root(path)
+  for segment in string.gmatch(path, "[^/]+") do
+    if segment ~= "." then return false end
+  end
+  return true
+end
+
+local ROOT_WORKING_DIRECTORY_ADVICE = "the default working directory of ctest, so omit it"
+local ROOT_ARGUMENT_ADVICE = "no path in the build, so name something in it"
+
+local function checked_build_path(path, key, plural, singular, advice)
+  values.path_list({ path }, key, plural, singular, "the build directory")
+  if names_the_build_root(path) then
+    error(string.format('"%s" names the build root itself with "%s", which is %s', key, path, advice), 0)
+  end
+  return path
+end
+
+local function is_build_directory(value)
+  return type(value) == "table" and type(value.build) == "string"
+end
+
 local function checked_working_directory(value, at)
   if value == nil then return nil end
+  local key = at .. ".workingDirectory"
+  if is_build_directory(value) then
+    for other in pairs(value) do
+      if other ~= "build" then
+        error(string.format('%s is a directory as a string or { build = "..." } and nothing else,'
+                            .. ' and it holds "%s"', key, tostring(other)), 0)
+      end
+    end
+    return { build = checked_build_path(value.build, key, "directories", "directory",
+                                           ROOT_WORKING_DIRECTORY_ADVICE) }
+  end
   if type(value) ~= "string" then
-    error(string.format('%s.workingDirectory must be a directory as a string, not a %s', at,
+    error(string.format('%s must be a directory as a string or { build = "..." }, not a %s', key,
                         type(value)), 0)
   end
-  return values.path_list({ value }, at .. ".workingDirectory", "directories", "directory")[1]
+  return values.path_list({ value }, key, "directories", "directory")[1]
 end
 
 --- @implNote each label is one word, because the labels are joined with ";" into one CMake list.
@@ -68,33 +101,34 @@ local function checked_timeout(value, at)
   return string.format("%d", value)
 end
 
-local function is_path_argument(value)
+local function is_argument_table(value, key)
   if type(value) ~= "table" then return false end
-  for key in pairs(value) do
-    if key ~= "path" then return false end
+  for other in pairs(value) do
+    if other ~= key then return false end
   end
-  return type(value.path) == "string"
+  return type(value[key]) == "string"
 end
 
 local function check_argument(argument, key)
   if type(argument) == "string" then
     values.cmake_text_list({ argument }, key, "arguments", "argument")
-  elseif is_path_argument(argument) then
+  elseif is_argument_table(argument, "path") then
     values.path_list({ argument.path }, key, "paths", "path")
+  elseif is_argument_table(argument, "build") then
+    checked_build_path(argument.build, key, "paths", "path", ROOT_ARGUMENT_ADVICE)
   elseif type(argument) == "table" then
-    error(string.format('%s holds a table, and an argument table is { path = "..." } and nothing else', key), 0)
+    error(string.format('%s holds a table, and an argument table is { path = "..." } or { build = "..." }'
+                        .. ' and nothing else', key), 0)
   else
-    error(string.format('"%s" must name an argument as a string or { path = "..." }, not a %s', key,
-                        type(argument)), 0)
+    error(string.format('"%s" must name an argument as a string, { path = "..." } or { build = "..." },'
+                        .. ' not a %s', key, type(argument)), 0)
   end
 end
 
---- A test's arguments: each a string, passed as written, or `{ path = "..." }`, a project file
---- the generated build spells from the project root.
 local function checked_args(value, at)
   local key = at .. ".args"
   if value == nil then return {} end
-  if type(value) ~= "table" or is_path_argument(value) then
+  if type(value) ~= "table" or is_argument_table(value, "path") or is_argument_table(value, "build") then
     error(string.format('"%s" must be a list of arguments, not a %s', key, type(value)), 0)
   end
   for _, argument in ipairs(value) do check_argument(argument, key) end

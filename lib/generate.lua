@@ -28,11 +28,31 @@ local function visibility_groups(private, public, interface)
   return groups
 end
 
+--- @implNote CMake creates a binary directory only for `add_subdirectory`, which the flattened build
+--- has none of, so each directory a test runs in is created by the generated file itself.
+local function build_directories_of(tests)
+  local directories, seen = {}, {}
+  for _, test in ipairs(tests) do
+    local directory = type(test.workingDirectory) == "table" and test.workingDirectory.build or nil
+    if directory ~= nil and not seen[directory] then
+      seen[directory] = true
+      directories[#directories + 1] = directory
+    end
+  end
+  return directories
+end
+
 local function render(spec)
   local out = {}
   local function put(line) out[#out + 1] = line end
   local function source_path(relative)
     return string.format('"${CMAKE_CURRENT_SOURCE_DIR}/%s/%s"', spec.root, relative)
+  end
+
+  local function argument_word(argument)
+    if type(argument) ~= "table" then return string.format('"%s"', argument) end
+    if argument.build ~= nil then return string.format('"${CMAKE_BINARY_DIR}/%s"', argument.build) end
+    return source_path(argument.path)
   end
 
   --- @implNote CMake's own CTest module runs with the project as its source directory, because it
@@ -243,12 +263,18 @@ local function render(spec)
   if #spec.tests > 0 then
     put("")
     put("enable_testing()")
+    for _, directory in ipairs(build_directories_of(spec.tests)) do
+      put(string.format('file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/%s")', directory))
+    end
     for _, test in ipairs(spec.tests) do
       local words = { "NAME", test.name, "COMMAND", test.target }
       for _, argument in ipairs(test.args) do
-        words[#words + 1] = type(argument) == "table" and source_path(argument.path) or string.format('"%s"', argument)
+        words[#words + 1] = argument_word(argument)
       end
-      if test.workingDirectory ~= nil then
+      if type(test.workingDirectory) == "table" then
+        words[#words + 1] = string.format('WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/%s"',
+                                          test.workingDirectory.build)
+      elseif test.workingDirectory ~= nil then
         words[#words + 1] = "WORKING_DIRECTORY " .. source_path(test.workingDirectory)
       end
       put(string.format("add_test(%s)", table.concat(words, " ")))
