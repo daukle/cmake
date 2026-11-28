@@ -1,0 +1,7 @@
+language = ["c", "c++"]
+
+sources = ["b.cpp", "a.c"]
+!compileOptions =
+
+c = "11"
+"c++" = "17"

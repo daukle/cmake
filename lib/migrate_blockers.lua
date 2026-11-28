@@ -2,7 +2,6 @@ local plan = daukle.require("lib/plan")
 local values = daukle.require("lib/values")
 
 local SURFACE = "CMAKE-SURFACE.md: "
-local LANGUAGE_ROW = SURFACE .. "1. The project, the language and the standard"
 local TARGETS_ROW = SURFACE .. "2. Targets"
 local REQUIREMENTS_ROW = SURFACE .. "3. Usage requirements and target properties"
 local DEPENDENCIES_ROW = SURFACE .. "6. Dependencies"
@@ -74,10 +73,19 @@ local function include_blockers(target, where, reply, root, out)
   end
 end
 
+--- @implNote a per-language option lands inside a generator expression, which ">" ends.
 local function escaped_values_blockers(entry, where, out)
+  local lists = {}
   for _, key in ipairs({ "defines", "compileOptions", "includes" }) do
-    for _, value in ipairs(entry[key] or {}) do
-      if type(value) == "string" and values.escapes_cmake(value) then
+    lists[#lists + 1] = { values = entry[key], refuses = values.escapes_cmake }
+  end
+  for _, language in ipairs({ "c", "c++" }) do
+    lists[#lists + 1] = { values = (entry.languageCompileOptions or {})[language], refuses = function(value)
+      return values.escapes_cmake(value) or string.find(value, ">", 1, true) ~= nil end }
+  end
+  for _, list in ipairs(lists) do
+    for _, value in ipairs(list.values or {}) do
+      if type(value) == "string" and list.refuses(value) then
         out[#out + 1] = blocker(entry.name, where, string.format('carries "%s", which holds a character'
                                 .. ' daukle/cmake refuses in a generated file', value), REQUIREMENTS_ROW)
       end
@@ -118,14 +126,38 @@ local function imported_link_blockers(target, where, reply, out)
   end
 end
 
-local function languages_of(reply)
-  local languages = {}
-  for _, target in pairs(reply.targets) do
-    for _, group in ipairs(target.compileGroups or {}) do
-      if group.language ~= nil then languages[group.language] = true end
-    end
+--- The language a generated build compiles a file of this extension as, which is CMake's default for it.
+local EXTENSION_LANGUAGES = { c = "C", cpp = "CXX", cc = "CXX", cxx = "CXX", ["c++"] = "CXX" }
+
+--- A group's includes and defines as one text, which the groups of a target must share.
+local function settings_of(group)
+  local words = {}
+  for _, include in ipairs(group.includes or {}) do
+    words[#words + 1] = (include.isSystem and "system " or "include ") .. include.path
   end
-  return languages
+  for _, define in ipairs(group.defines or {}) do words[#words + 1] = "define " .. define.define end
+  return table.concat(words, "\n")
+end
+
+local function compiles_each_source_as_its_extension(target)
+  local groups = target.compileGroups
+  for _, source in ipairs(target.sources or {}) do
+    local group = source.compileGroupIndex ~= nil and groups[source.compileGroupIndex + 1] or nil
+    local extension = string.match(source.path, "%.([^./\\]+)$")
+    if group ~= nil and EXTENSION_LANGUAGES[extension or ""] ~= group.language then return false end
+  end
+  return true
+end
+
+--- @implNote a daukle/cmake target carries one set of includes and defines, and options and a
+--- standard per language, so it can hold one group of C and one of C++ that share the rest.
+local function is_one_group_per_language(target)
+  local groups = target.compileGroups or {}
+  if #groups ~= 2 or groups[1].language == groups[2].language then return false end
+  for _, group in ipairs(groups) do
+    if group.language ~= "C" and group.language ~= "CXX" then return false end
+  end
+  return settings_of(groups[1]) == settings_of(groups[2]) and compiles_each_source_as_its_extension(target)
 end
 
 local function target_blockers(target, reply, root, translated_entry, out)
@@ -145,7 +177,7 @@ local function target_blockers(target, reply, root, translated_entry, out)
   source_blockers(target, where, reply, root, out)
   include_blockers(target, where, reply, root, out)
   imported_link_blockers(target, where, reply, out)
-  if #(target.compileGroups or {}) > 1 then
+  if #(target.compileGroups or {}) > 1 and not is_one_group_per_language(target) then
     out[#out + 1] = blocker(target.name, where, "compiles its sources with different settings, and a"
                             .. " daukle/cmake target has one set", REQUIREMENTS_ROW)
   end
@@ -164,11 +196,6 @@ local function of(reply, root, translated)
   table.sort(names)
   local out = {}
   for _, name in ipairs(names) do target_blockers(reply.targets[name], reply, root, entries[name], out) end
-  local languages = languages_of(reply)
-  if languages.C and languages.CXX then
-    out[#out + 1] = blocker("project", "CMakeLists.txt", "compiles C and C++, and daukle/cmake builds one"
-                            .. " language per project", LANGUAGE_ROW)
-  end
   return out
 end
 
