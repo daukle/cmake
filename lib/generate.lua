@@ -1,5 +1,12 @@
 local RUNTIME_DIRECTORY = "bin"
 
+local NAME_LIST_PROPERTIES = {
+  { key = "depends", property = "DEPENDS" },
+  { key = "fixturesSetup", property = "FIXTURES_SETUP" },
+  { key = "fixturesRequired", property = "FIXTURES_REQUIRED" },
+  { key = "fixturesCleanup", property = "FIXTURES_CLEANUP" },
+}
+
 --- The line that names the compiler a configure used: id, version and path.
 --- @implNote CMake prints "The C compiler identification is ..." only on the
 --- configure that detects the compiler and caches it, so every later run's log,
@@ -76,6 +83,12 @@ local function render(spec)
     end
     if test.timeout ~= nil then properties[#properties + 1] = "TIMEOUT " .. test.timeout end
     if test.willFail then properties[#properties + 1] = "WILL_FAIL ON" end
+    for _, list in ipairs(NAME_LIST_PROPERTIES) do
+      local names = test[list.key] or {}
+      if #names > 0 then
+        properties[#properties + 1] = string.format('%s "%s"', list.property, table.concat(names, ";"))
+      end
+    end
     if #properties > 0 then
       put(string.format("set_tests_properties(%s PROPERTIES %s)", test.name,
                         table.concat(properties, " ")))
