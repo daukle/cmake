@@ -84,33 +84,36 @@ local function checked_timeout(value, at)
   return string.format("%d", value)
 end
 
-local function is_path_argument(value)
+local function is_argument_table(value, key)
   if type(value) ~= "table" then return false end
-  for key in pairs(value) do
-    if key ~= "path" then return false end
+  for other in pairs(value) do
+    if other ~= key then return false end
   end
-  return type(value.path) == "string"
+  return type(value[key]) == "string"
 end
 
 local function check_argument(argument, key)
   if type(argument) == "string" then
     values.cmake_text_list({ argument }, key, "arguments", "argument")
-  elseif is_path_argument(argument) then
+  elseif is_argument_table(argument, "path") then
     values.path_list({ argument.path }, key, "paths", "path")
+  elseif is_argument_table(argument, "build") then
+    values.path_list({ argument.build }, key, "paths", "path")
   elseif type(argument) == "table" then
-    error(string.format('%s holds a table, and an argument table is { path = "..." } and nothing else', key), 0)
+    error(string.format('%s holds a table, and an argument table is { path = "..." } or { build = "..." }'
+                        .. ' and nothing else', key), 0)
   else
-    error(string.format('"%s" must name an argument as a string or { path = "..." }, not a %s', key,
-                        type(argument)), 0)
+    error(string.format('"%s" must name an argument as a string, { path = "..." } or { build = "..." },'
+                        .. ' not a %s', key, type(argument)), 0)
   end
 end
 
---- A test's arguments: each a string, passed as written, or `{ path = "..." }`, a project file
---- the generated build spells from the project root.
+--- A test's arguments: each a string, passed as written, `{ path = "..." }`, a project file the
+--- generated build spells from the project root, or `{ build = "..." }`, a path in its build.
 local function checked_args(value, at)
   local key = at .. ".args"
   if value == nil then return {} end
-  if type(value) ~= "table" or is_path_argument(value) then
+  if type(value) ~= "table" or is_argument_table(value, "path") or is_argument_table(value, "build") then
     error(string.format('"%s" must be a list of arguments, not a %s', key, type(value)), 0)
   end
   for _, argument in ipairs(value) do check_argument(argument, key) end

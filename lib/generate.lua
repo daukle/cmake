@@ -48,6 +48,12 @@ local function render(spec)
     return string.format('"${CMAKE_CURRENT_SOURCE_DIR}/%s/%s"', spec.root, relative)
   end
 
+  local function argument_word(argument)
+    if type(argument) ~= "table" then return string.format('"%s"', argument) end
+    if argument.build ~= nil then return string.format('"${CMAKE_BINARY_DIR}/%s"', argument.build) end
+    return source_path(argument.path)
+  end
+
   --- @implNote CMake's own CTest module runs with the project as its source directory, because it
   --- reads `CTestConfig.cmake`, `DartConfig.cmake` and the version control directory from there and
   --- names it as the directory a dashboard updates; the block keeps both variables from leaking.
@@ -262,7 +268,7 @@ local function render(spec)
     for _, test in ipairs(spec.tests) do
       local words = { "NAME", test.name, "COMMAND", test.target }
       for _, argument in ipairs(test.args) do
-        words[#words + 1] = type(argument) == "table" and source_path(argument.path) or string.format('"%s"', argument)
+        words[#words + 1] = argument_word(argument)
       end
       if type(test.workingDirectory) == "table" then
         words[#words + 1] = string.format('WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/%s"',

@@ -110,9 +110,14 @@ local function name_lists_of(test, blockers)
   return lists
 end
 
---- One argument as the manifest carries it: a project file as `{ path }`, anything else as text.
+--- One argument as the manifest carries it: a project file as `{ path }`, a path in the build as
+--- `{ build }` keeping a trailing `/` as written, anything else as text.
 local function argument_of(text, test, reply, root, blockers)
   if is_absolute(text) then
+    local in_build = build_relative(text, reply.build_root)
+    if in_build ~= nil then
+      return { build = in_build .. (string.match(text, "[/\\]$") ~= nil and "/" or "") }
+    end
     if is_below_or_at(text, reply.build_root) then
       blockers[#blockers + 1] = blocker(test, 'passes "' .. text .. '", which lies in the old build')
       return text
@@ -170,7 +175,13 @@ end
 local function plan_arguments(args)
   local words = {}
   for _, argument in ipairs(args) do
-    words[#words + 1] = type(argument) == "table" and ("project:" .. argument.path) or argument
+    if type(argument) ~= "table" then
+      words[#words + 1] = argument
+    elseif argument.build ~= nil then
+      words[#words + 1] = "build:" .. argument.build
+    else
+      words[#words + 1] = "project:" .. argument.path
+    end
   end
   return words
 end
