@@ -137,7 +137,6 @@ local function reject_unknown_keys(config)
   end
 end
 
---- Every language the project compiles, in `targets.LANGUAGE_ORDER` whatever order the list gives.
 local function languages_of(value)
   if value == nil then return { "c" } end
   if type(value) ~= "table" then
@@ -169,7 +168,6 @@ local function languages_of(value)
   return languages
 end
 
---- Each language with the words CMake spells it by, in the project's order.
 local function cmake_languages_of(languages)
   local out = {}
   for index, language in ipairs(languages) do
@@ -239,7 +237,7 @@ local function read(context)
   -- until someone decides whether this plugin may link them statically, which
   -- changes what the user's artifact is.
   if compiler ~= nil and compiles(languages, "c++") then
-    error('"compiler" cannot be used with language "c++": the provisioned clang++ links its C++'
+    error('"compiler" cannot be used with C++: the provisioned clang++ links its C++'
           .. ' runtime from inside daukle\'s cache, so the binary it produces does not start'
           .. ' anywhere else. Use language "c", or drop "compiler" and build with the'
           .. ' host\'s compiler', 0)

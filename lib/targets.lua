@@ -229,7 +229,6 @@ local function checked_extensions(value, at)
   return value
 end
 
---- A table keyed by language, each value read by `read_one`, refusing a key no language names.
 local function language_table(value, at, read_one)
   if type(value) ~= "table" or #value > 0 then
     error(string.format('"%s" must be a table keyed by language, such as { c = ..., "c++" = ... },'
@@ -246,8 +245,6 @@ local function language_table(value, at, read_one)
   return out
 end
 
---- A value as a table keyed by language: a one-language project's single value under its language,
---- or the table a project of both wrote.
 local function per_language(value, at, languages, read_one, example)
   if value == nil then return nil end
   if #languages == 1 then return { [languages[1]] = read_one(value, at) } end
@@ -273,6 +270,11 @@ local function language_option_list(value, at)
     if string.find(option, ">", 1, true) ~= nil then
       error(string.format('"%s" may not carry ">", which ends the generator expression it lands in,'
                           .. ' and "%s" does', at, option), 0)
+    end
+    if values.carries_a_language_wide_flag(option) then
+      error(string.format('"%s" holds "%s": a define, undefine or include cannot be per language,'
+                          .. ' because the Visual Studio generator applies it to every language.'
+                          .. ' Declare it in "defines" or "includes"', at, option), 0)
     end
   end
   return list

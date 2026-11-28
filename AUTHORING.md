@@ -187,10 +187,10 @@ language = ["c", "c++"]
 **`languageCompileOptions` are a target's private compile options per language**, each rendered as
 `"$<$<COMPILE_LANGUAGE:C>:<option>>"` (`CXX` for `"c++"`), C's first, after its `compileOptions`. An
 option may not carry `>`, which would end that expression. The key exists only in a project of both
-languages; a one-language project writes `compileOptions`. **A Visual Studio generator keeps a flag
-such as `/W4` per language but not a definition**: it turns a `-D` option into the target's
-preprocessor definitions, which every source shares, so `-DPART=3` for C and `-DPART=4` for C++
-compile both languages with C++'s. Ninja and the Makefile generators keep both apart.
+languages; a one-language project writes `compileOptions`. **A define, undefine or include
+(`-D`, `/D`, `-U`, `/U`, `-I`, `/I`) is refused there**, and declared in `defines` or `includes`
+instead: the Visual Studio generator turns one into a setting of the whole target, so a C-only define
+would reach no C source. The migrator blocks a project whose per-language flags hold one.
 
 ### Two CMake lines, and they are a behaviour boundary rather than old and new
 

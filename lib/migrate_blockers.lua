@@ -93,6 +93,18 @@ local function escaped_values_blockers(entry, where, out)
   end
 end
 
+local function language_wide_flag_blockers(entry, where, out)
+  for _, language in ipairs({ "c", "c++" }) do
+    for _, option in ipairs((entry.languageCompileOptions or {})[language] or {}) do
+      if values.carries_a_language_wide_flag(option) then
+        out[#out + 1] = blocker(entry.name, where, string.format('compiles one language with "%s", a define,'
+                                .. ' undefine or include that daukle/cmake cannot keep to one language',
+                                option), REQUIREMENTS_ROW)
+      end
+    end
+  end
+end
+
 local function file_name_of(path)
   return string.match(string.gsub(path, "\\", "/"), "([^/]+)$") or path
 end
@@ -129,7 +141,6 @@ end
 --- The language a generated build compiles a file of this extension as, which is CMake's default for it.
 local EXTENSION_LANGUAGES = { c = "C", cpp = "CXX", cc = "CXX", cxx = "CXX", ["c++"] = "CXX" }
 
---- A group's includes and defines as one text, which the groups of a target must share.
 local function settings_of(group)
   local words = {}
   for _, include in ipairs(group.includes or {}) do
@@ -181,7 +192,10 @@ local function target_blockers(target, reply, root, translated_entry, out)
     out[#out + 1] = blocker(target.name, where, "compiles its sources with different settings, and a"
                             .. " daukle/cmake target has one set", REQUIREMENTS_ROW)
   end
-  if translated_entry ~= nil then escaped_values_blockers(translated_entry, where, out) end
+  if translated_entry ~= nil then
+    escaped_values_blockers(translated_entry, where, out)
+    language_wide_flag_blockers(translated_entry, where, out)
+  end
 end
 
 --- Every construct of the read model a migration cannot carry, in core's blocker shape.

@@ -77,6 +77,7 @@ local function render(spec)
       put(string.format("file(GLOB %s CONFIGURE_DEPENDS %s)", part, source_path(target.sources[index])))
       put(string.format("list(APPEND %s ${%s})", variable, part))
     end
+    put(string.format("list(REMOVE_DUPLICATES %s)", variable))
   end
 
   --- @implNote CONFIGURE_DEPENDS re-globs at build time. Without it a new

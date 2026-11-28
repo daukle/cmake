@@ -45,7 +45,6 @@ end
 
 local MANIFEST_LANGUAGES = { C = "c", CXX = "c++" }
 
---- `"c"` or `"c++"` for a project of one language, the list of both for a project of both.
 local function language_of(reply)
   local used = {}
   for _, target in pairs(reply.targets) do
@@ -235,7 +234,6 @@ local function standard_of(group)
   return group.languageStandard ~= nil and group.languageStandard.standard or nil
 end
 
---- What `read` gives each group, keyed by the group's manifest language, or nil when it gives nothing.
 local function per_language(groups, read)
   local out, found = {}, false
   for _, group in ipairs(groups) do
