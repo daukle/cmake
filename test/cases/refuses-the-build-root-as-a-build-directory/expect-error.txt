@@ -1,0 +1,1 @@
+"tests[1].workingDirectory" names the build root itself with "./", which is the default working directory of ctest, so omit it

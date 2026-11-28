@@ -363,8 +363,13 @@ target = "checks"
 args   = ["--fast"]
 ```
 
+A test argument is a string passed as written, `{ path = "data/in.txt" }` for a project file, or
+`{ build = "tests/out/" }` for a path in the build directory, which the generated build spells from
+its own root; a trailing `/` is kept. Neither table may climb out with `..`.
+
 A test's `name` holds letters, digits, `.`, `_` and `-`, and two tests may not share one. A test
-may also set `workingDirectory` (a directory in the project; ctest's default is the build
+may also set `workingDirectory` (a directory in the project, or `{ build = "tests" }` for a
+directory of the build, which the generated build creates; ctest's default is the build
 directory), `labels` (words that `testArgs = ["-L", "fast"]` selects by), `timeout` (whole
 seconds) and `willFail` (the test passes when the program fails). A target
 called `test` already owns the task `cmake:test`, so a project with one keeps it and gets no test
