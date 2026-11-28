@@ -46,15 +46,39 @@ local function plan_lines(tests)
   return lines
 end
 
+--- The first paragraph of the first `CMake Error`, on one line: what CMake said stopped the configure.
+local function configure_error_of(output, code)
+  local lines, inside = {}, false
+  for line in string.gmatch(output .. "\n", "([^\n]*)\n") do
+    line = string.gsub(line, "\r$", "")
+    if inside then
+      if string.match(line, "^%s*$") then
+        if #lines > 0 then break end
+      else
+        lines[#lines + 1] = string.match(line, "^%s*(.-)%s*$")
+      end
+    elseif string.find(line, "CMake Error", 1, true) == 1 then
+      inside = true
+    end
+  end
+  if #lines == 0 then return "cmake exited with code " .. code end
+  return table.concat(lines, " ")
+end
+
 --- Configures the project's own CMake files once, with a file API query, and writes the old side
 --- of the proof's plan.
 --- @param provision function(context, version, program) -> tool handle of `cmake` or `ctest`
---- @return { reply, root, tests, test_blockers }
+--- @return { reply, root, tests, test_blockers }, or { configure_error } when the configure failed
 local function read(context, provision)
   file_api.write_query(READ_DIR)
   local cmake = provision(context, CMAKE_VERSION, "cmake")
-  daukle.exec(cmake, { "-S", ".", "-B", read_dir_from_project(context), "-DCMAKE_BUILD_TYPE=" .. BUILD_TYPE },
-              { cwd = context.dir or "." })
+  local configured = daukle.exec(cmake, { "-S", ".", "-B", read_dir_from_project(context),
+                                          "-DCMAKE_BUILD_TYPE=" .. BUILD_TYPE },
+                                 { cwd = context.dir or ".", capture = true, check = false })
+  if configured.code ~= 0 then
+    return { configure_error = configure_error_of((configured.stderr or "") .. "\n" .. (configured.stdout or ""),
+                                                  configured.code) }
+  end
   local reply = file_api.read_reply(derived_of(context) .. "/" .. READ_DIR, BUILD_TYPE)
   local root = instance_root_of(reply)
   local listed = tests_of(cmake, provision(context, CMAKE_VERSION, "ctest"), READ_DIR, BUILD_TYPE)
