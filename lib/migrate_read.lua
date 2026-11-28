@@ -52,6 +52,7 @@ local function configure_error_of(output, code)
   for line in string.gmatch(output .. "\n", "([^\n]*)\n") do
     line = string.gsub(line, "\r$", "")
     if inside then
+      if string.find(line, "Call Stack", 1, true) == 1 then break end
       if string.match(line, "^%s*$") then
         if #lines > 0 then break end
       else
