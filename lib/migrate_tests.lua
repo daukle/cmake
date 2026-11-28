@@ -104,6 +104,23 @@ local function name_lists_of(test, blockers)
   return lists
 end
 
+--- One argument as the manifest carries it: a project file as `{ path }`, anything else as text.
+local function argument_of(text, test, reply, root, blockers)
+  if is_absolute(text) then
+    if is_below_or_at(text, reply.build_root) then
+      blockers[#blockers + 1] = blocker(test, 'passes "' .. text .. '", which lies in the old build')
+      return text
+    end
+    local relative = plan.project_relative(text, reply.source_root, root)
+    if relative ~= nil then return { path = relative } end
+  end
+  if values.escapes_cmake(text) then
+    blockers[#blockers + 1] = blocker(test, 'passes "' .. text .. '", which holds a'
+                                      .. ' character daukle/cmake refuses in a generated file')
+  end
+  return text
+end
+
 local function test_entry(test, reply, root, blockers)
   local target = target_of_program(test.command[1], reply)
   if target == nil then
@@ -119,15 +136,7 @@ local function test_entry(test, reply, root, blockers)
   end
   local args = {}
   for index = 2, #test.command do
-    if is_absolute(test.command[index])
-       and (is_below_or_at(test.command[index], reply.build_root) or is_below_or_at(test.command[index], root)) then
-      blockers[#blockers + 1] = blocker(test, 'passes "' .. test.command[index] .. '", which lies in the old'
-                                        .. ' build or names a path daukle/cmake would carry as text')
-    elseif values.escapes_cmake(test.command[index]) then
-      blockers[#blockers + 1] = blocker(test, 'passes "' .. test.command[index] .. '", which holds a'
-                                        .. ' character daukle/cmake refuses in a generated file')
-    end
-    args[#args + 1] = test.command[index]
+    args[#args + 1] = argument_of(test.command[index], test, reply, root, blockers)
   end
   local directory, outside = working_directory_of(test, reply, root)
   if outside ~= nil then blockers[#blockers + 1] = blocker(test, outside) end
@@ -152,10 +161,18 @@ local function of(listed_tests, reply, root)
   return tests, blockers
 end
 
+local function plan_arguments(args)
+  local words = {}
+  for _, argument in ipairs(args) do
+    words[#words + 1] = type(argument) == "table" and ("project:" .. argument.path) or argument
+  end
+  return words
+end
+
 --- The plan's line for one test, the same on both sides of the proof.
 local function plan_line(test)
   local line = string.format("test %s %s args=%s directory=%s labels=%s timeout=%s will-fail=%s", test.name,
-                             test.target, table.concat(test.args, " "), test.workingDirectory or "-",
+                             test.target, table.concat(plan_arguments(test.args), " "), test.workingDirectory or "-",
                              table.concat(test.labels, ";"),
                              test.timeout ~= nil and string.format("%d", test.timeout) or "-",
                              test.willFail and "yes" or "no")
