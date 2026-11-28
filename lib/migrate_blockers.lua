@@ -122,6 +122,7 @@ end
 
 local function target_blockers(target, reply, root, translated_entry, out)
   local where = where_of(target, reply, root)
+  if plan.is_dashboard_target(target) then return end
   if target.type == "UTILITY" then
     out[#out + 1] = blocker(target.name, where, "is a UTILITY target, which daukle/cmake does not declare",
                             LOGIC_ROW)

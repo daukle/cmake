@@ -114,6 +114,16 @@ local function flag_lines(target)
   return lines
 end
 
+--- A dashboard target `include(CTest)` adds (`Nightly`, `ExperimentalSubmit` and the rest), which
+--- CMake's own `CTestTargets.cmake` declares.
+local function is_dashboard_target(target)
+  if target.type ~= "UTILITY" or target.backtraceGraph == nil or target.backtrace == nil then return false end
+  local graph = target.backtraceGraph
+  local node = graph.nodes[target.backtrace + 1]
+  local file = node ~= nil and graph.files[node.file + 1] or ""
+  return string.match(string.gsub(file, "\\", "/"), "/Modules/CTestTargets%.cmake$") ~= nil
+end
+
 local function is_listed(target)
   return not target.isGeneratorProvided and target.name ~= "ALL_BUILD" and target.name ~= "ZERO_CHECK"
 end
@@ -126,6 +136,7 @@ local function target_block(reply, target, project_root)
   local base = reply.source_root
   local lines = { string.format("target %s %s", target.name, target.type),
                   "  output " .. (target.nameOnDisk or "-") }
+  if is_dashboard_target(target) then return table.concat(lines, "\n") end
   append(lines, source_lines(target, base, project_root))
   for _, group in ipairs(target.compileGroups or {}) do append(lines, group_lines(group, base, project_root)) end
   append(lines, link_lines(reply, target))
@@ -156,4 +167,5 @@ local function project_relative(path, base, project_root)
 end
 
 return { FILE = FILE, text = text, normalised = normalised, project_relative = project_relative,
-         name_of_id = name_of_id, is_project_interface = is_project_interface, is_listed = is_listed }
+         name_of_id = name_of_id, is_project_interface = is_project_interface, is_listed = is_listed,
+         is_dashboard_target = is_dashboard_target }
