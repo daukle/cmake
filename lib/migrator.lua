@@ -18,16 +18,33 @@ local function append(list, more)
   return list
 end
 
+local function proof_of(context)
+  local derived = migrate_read.derived_of(context)
+  return { task = context.instance .. ":plan",
+           compare = { { old = derived .. "/" .. migrate_read.READ_DIR .. "/" .. plan.FILE,
+                         new = derived .. "/" .. plan.FILE, as = "bytes" } } }
+end
+
+--- @implNote the proof is still named so core reports only the configure, and core runs no proof
+--- of a blocked migration.
+local function unconfigured(context, configure_error)
+  return {
+    blockers = { { construct = ROOT_FILE, where = within(context.dir, ROOT_FILE),
+                   why = "does not configure on this host, so CMake cannot report its targets: " .. configure_error } },
+    proof = proof_of(context),
+  }
+end
+
 --- @param provision function(context, version, program) -> the provisioned `cmake` or `ctest`
 local function run_with(provision)
   return function(context)
     local read = migrate_read.read(context, provision)
+    if read.configure_error ~= nil then return unconfigured(context, read.configure_error) end
     local reply, root = read.reply, read.root
     local translated = migrate_translate.translate(reply, root, migrate_read.BUILD_TYPE,
                                                    daukle.read(within(context.dir, ROOT_FILE)),
                                                    migrate_read.CMAKE_VERSION)
     if #read.tests > 0 then translated.config.tests = migrate_tests.manifest_entries(read.tests) end
-    local derived = migrate_read.derived_of(context)
     return {
       manifest = { project = translated.project, version = translated.version,
                    toolchains = { [context.instance] = translated.config } },
@@ -35,9 +52,7 @@ local function run_with(provision)
       blockers = append(migrate_blockers.of(reply, root, translated), read.test_blockers),
       notes = migrate_notes.of(reply, root, translated),
       owned = migrate_owned.paths(context, reply, root),
-      proof = { task = context.instance .. ":plan",
-                compare = { { old = derived .. "/" .. migrate_read.READ_DIR .. "/" .. plan.FILE,
-                              new = derived .. "/" .. plan.FILE, as = "bytes" } } },
+      proof = proof_of(context),
     }
   end
 end
