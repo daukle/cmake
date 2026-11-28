@@ -2,7 +2,16 @@ local plan = daukle.require("lib/plan")
 local values = daukle.require("lib/values")
 
 local TESTING_ROW = "CMAKE-SURFACE.md: 8. Testing"
+--- The properties that hold test or fixture names, and the manifest key each is carried as.
+local NAME_LIST_PROPERTIES = {
+  { property = "DEPENDS", key = "depends" },
+  { property = "FIXTURES_SETUP", key = "fixturesSetup" },
+  { property = "FIXTURES_REQUIRED", key = "fixturesRequired" },
+  { property = "FIXTURES_CLEANUP", key = "fixturesCleanup" },
+}
+
 local CARRIED_PROPERTIES = { WORKING_DIRECTORY = true, LABELS = true, TIMEOUT = true, WILL_FAIL = true }
+for _, list in ipairs(NAME_LIST_PROPERTIES) do CARRIED_PROPERTIES[list.property] = true end
 
 --- ctest's own description of every test a configured build declares.
 --- @param build_dir the build directory, relative to the directory ctest runs in
@@ -70,13 +79,29 @@ local function working_directory_of(test, reply, root)
   return relative, nil
 end
 
-local function labels_of(test)
-  local value = property_of(test, "LABELS")
+--- A list-valued property as ctest reports it: a list, or one `;`-separated string.
+local function list_of(test, name)
+  local value = property_of(test, name)
   if value == nil then return {} end
   if type(value) == "table" then return value end
-  local labels = {}
-  for label in string.gmatch(value, "[^;]+") do labels[#labels + 1] = label end
-  return labels
+  local items = {}
+  for item in string.gmatch(value, "[^;]+") do items[#items + 1] = item end
+  return items
+end
+
+--- Each name list, and a blocker for a name `daukle/cmake` cannot write as one word.
+local function name_lists_of(test, blockers)
+  local lists = {}
+  for _, list in ipairs(NAME_LIST_PROPERTIES) do
+    lists[list.key] = list_of(test, list.property)
+    for _, name in ipairs(lists[list.key]) do
+      if string.match(name, "^[%w_%.%-]+$") == nil then
+        blockers[#blockers + 1] = blocker(test, string.format('sets %s to "%s", and daukle/cmake writes only'
+                                          .. ' names of letters, digits, ".", "_" and "-"', list.property, name))
+      end
+    end
+  end
+  return lists
 end
 
 local function test_entry(test, reply, root, blockers)
@@ -108,9 +133,11 @@ local function test_entry(test, reply, root, blockers)
   if outside ~= nil then blockers[#blockers + 1] = blocker(test, outside) end
   local timeout = tonumber(property_of(test, "TIMEOUT") or "")
   local will_fail = property_of(test, "WILL_FAIL")
-  return { name = test.name, target = target, args = args, workingDirectory = directory,
-           labels = labels_of(test), timeout = timeout,
-           willFail = will_fail == true or will_fail == "ON" or will_fail == "TRUE" or will_fail == "1" }
+  local entry = { name = test.name, target = target, args = args, workingDirectory = directory,
+                  labels = list_of(test, "LABELS"), timeout = timeout,
+                  willFail = will_fail == true or will_fail == "ON" or will_fail == "TRUE" or will_fail == "1" }
+  for key, names in pairs(name_lists_of(test, blockers)) do entry[key] = names end
+  return entry
 end
 
 --- Every listed test as `daukle/cmake` declares one, sorted by name, and what blocks the rest.
@@ -127,10 +154,15 @@ end
 
 --- The plan's line for one test, the same on both sides of the proof.
 local function plan_line(test)
-  return string.format("test %s %s args=%s directory=%s labels=%s timeout=%s will-fail=%s", test.name,
-                       test.target, table.concat(test.args, " "), test.workingDirectory or "-",
-                       table.concat(test.labels, ";"), test.timeout ~= nil and string.format("%d", test.timeout) or "-",
-                       test.willFail and "yes" or "no")
+  local line = string.format("test %s %s args=%s directory=%s labels=%s timeout=%s will-fail=%s", test.name,
+                             test.target, table.concat(test.args, " "), test.workingDirectory or "-",
+                             table.concat(test.labels, ";"),
+                             test.timeout ~= nil and string.format("%d", test.timeout) or "-",
+                             test.willFail and "yes" or "no")
+  for _, list in ipairs(NAME_LIST_PROPERTIES) do
+    line = line .. " " .. list.key .. "=" .. table.concat(test[list.key], ";")
+  end
+  return line
 end
 
 --- The `tests` entries of the manifest, leaving out every property at its default.
@@ -145,6 +177,9 @@ local function manifest_entries(tests)
       timeout = test.timeout,
       willFail = test.willFail or nil,
     }
+    for _, list in ipairs(NAME_LIST_PROPERTIES) do
+      if #test[list.key] > 0 then entries[#entries][list.key] = test[list.key] end
+    end
   end
   return entries
 end

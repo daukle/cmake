@@ -1,0 +1,1 @@
+tests[1].fixturesSetup holds "a b", and a name in it holds only letters, digits, ".", "_" and "-"
