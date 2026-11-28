@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.20)
+project(reader LANGUAGES C)
+enable_testing()
+add_executable(app main.c)
+add_test(NAME reads COMMAND app ${CMAKE_SOURCE_DIR}/data/input.txt --quiet)

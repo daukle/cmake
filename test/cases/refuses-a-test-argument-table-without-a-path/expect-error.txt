@@ -1,0 +1,1 @@
+tests[1].args holds a table, and an argument table is { path = "..." } and nothing else
