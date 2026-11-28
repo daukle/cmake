@@ -1,0 +1,1 @@
+"targets[1].defines" may not carry a CMake metacharacter
