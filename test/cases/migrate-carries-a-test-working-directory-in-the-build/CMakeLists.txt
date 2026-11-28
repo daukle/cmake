@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(datadir LANGUAGES C)
+enable_testing()
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/data)
+add_executable(app main.c)
+add_test(NAME inside COMMAND app WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/data)

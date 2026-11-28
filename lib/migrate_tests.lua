@@ -66,12 +66,18 @@ local function is_below_or_at(path, directory)
   return full == base or string.sub(full, 1, #base + 1) == base .. "/"
 end
 
+--- A path strictly below the build root, relative to it with `/` separators, else nil.
+local function build_relative(path, build_root)
+  local full, base = plan.normalised(path), plan.normalised(build_root)
+  if string.sub(full, 1, #base + 1) ~= base .. "/" then return nil end
+  return string.sub(full, #base + 2)
+end
+
 local function working_directory_of(test, reply, root)
   local directory = property_of(test, "WORKING_DIRECTORY")
   if directory == nil or plan.normalised(directory) == plan.normalised(reply.build_root) then return nil, nil end
-  if is_below_or_at(directory, reply.build_root) then
-    return nil, 'runs in its own build directory "' .. directory .. '", which the flattened build does not have'
-  end
+  local in_build = build_relative(directory, reply.build_root)
+  if in_build ~= nil then return { build = in_build }, nil end
   local relative = plan.project_relative(directory, reply.source_root, root)
   if relative == nil or string.sub(relative, 1, 6) == "build/" then
     return nil, 'runs in "' .. directory .. '", outside the project'
@@ -171,8 +177,10 @@ end
 
 --- The plan's line for one test, the same on both sides of the proof.
 local function plan_line(test)
+  local directory = test.workingDirectory
+  if type(directory) == "table" then directory = "build:" .. directory.build end
   local line = string.format("test %s %s args=%s directory=%s labels=%s timeout=%s will-fail=%s", test.name,
-                             test.target, table.concat(plan_arguments(test.args), " "), test.workingDirectory or "-",
+                             test.target, table.concat(plan_arguments(test.args), " "), directory or "-",
                              table.concat(test.labels, ";"),
                              test.timeout ~= nil and string.format("%d", test.timeout) or "-",
                              test.willFail and "yes" or "no")
