@@ -35,6 +35,18 @@ local function unconfigured(context, configure_error)
   }
 end
 
+--- @implNote only the instance at the root names the project, as the Gradle migrator names it from
+--- the build `migrate` runs in: several CMake projects below the root would each claim the one name.
+local function is_at_root(context)
+  return context.dir == nil or context.dir == "."
+end
+
+local function nested_project_note(context, translated)
+  local version = translated.version ~= migrate_translate.UNVERSIONED and (" VERSION " .. translated.version) or ""
+  return string.format("project(%s%s) in %s names a project below the root, so the manifest keeps its own"
+                       .. " name and version", translated.project, version, within(context.dir, ROOT_FILE))
+end
+
 --- @param provision function(context, version, program) -> the provisioned `cmake` or `ctest`
 local function run_with(provision)
   return function(context)
@@ -45,12 +57,18 @@ local function run_with(provision)
                                                    daukle.read(within(context.dir, ROOT_FILE)),
                                                    migrate_read.CMAKE_VERSION)
     if #read.tests > 0 then translated.config.tests = migrate_tests.manifest_entries(read.tests) end
+    local manifest = { toolchains = { [context.instance] = translated.config } }
+    local notes = migrate_notes.of(reply, root, translated)
+    if is_at_root(context) then
+      manifest.project, manifest.version = translated.project, translated.version
+    else
+      notes[#notes + 1] = nested_project_note(context, translated)
+    end
     return {
-      manifest = { project = translated.project, version = translated.version,
-                   toolchains = { [context.instance] = translated.config } },
+      manifest = manifest,
       foreign = {},
       blockers = append(migrate_blockers.of(reply, root, translated), read.test_blockers),
-      notes = migrate_notes.of(reply, root, translated),
+      notes = notes,
       owned = migrate_owned.paths(context, reply, root),
       proof = proof_of(context),
     }
