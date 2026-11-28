@@ -1,0 +1,1 @@
+targets[1].defines holds a table, and a define table is { name, string } or { name, path }

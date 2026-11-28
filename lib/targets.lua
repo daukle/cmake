@@ -13,8 +13,7 @@ local REQUIREMENT_FAMILIES = {
       return values.path_list(value, at, "directories", "directory") end },
   { key = "systemIncludes", read = function(value, at)
       return values.path_list(value, at, "directories", "directory") end },
-  { key = "defines", read = function(value, at)
-      return values.cmake_text_list(value, at, "definitions", "definition") end },
+  { key = "defines", read = function(value, at) return values.define_list(value, at) end },
   { key = "links", read = function(value, at)
       return values.cmake_text_list(value, at, "target names", "target name") or {} end },
   { key = "compileOptions", read = function(value, at)

@@ -1,0 +1,5 @@
+name = "SAMPLE_PATH"
+path = "data/sample.txt"
+
+name = "VERSION_TEXT"
+string = "1.9.5-dev"
