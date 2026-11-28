@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(postfix LANGUAGES C)
+add_library(core STATIC core.c)
+set_target_properties(core PROPERTIES DEBUG_POSTFIX d)
+add_executable(app main.c)
+target_link_libraries(app PRIVATE core)

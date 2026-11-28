@@ -52,11 +52,17 @@ local function language_of(reply)
   return language
 end
 
+--- @implNote CMake puts the platform's `lib` in front of whatever `outputName` says, so a name
+--- carried with it, as one a `DEBUG_POSTFIX` changed is, would come out as `liblib...`.
 local function output_name_of(target)
   local base = target.nameOnDisk
   if base == nil then return nil end
   for _, extension in ipairs(OUTPUT_EXTENSIONS) do base = string.gsub(base, extension, "") end
-  if base == target.name or base == "lib" .. target.name then return nil end
+  local unprefixed = "lib" .. target.name
+  if KINDS[target.type].kind == "library" and string.sub(base, 1, #unprefixed) == unprefixed then
+    base = string.sub(base, 4)
+  end
+  if base == target.name then return nil end
   return base
 end
 
@@ -78,15 +84,46 @@ local function as_one_option(fragment)
   return "SHELL:" .. fragment
 end
 
-local function compile_options_of(group, cache, configuration)
+--- The backtraces of the calls that link an imported target and nothing of the project's own.
+--- @implNote a fragment with one of these came with the imported target's usage requirements, which the
+--- new build links again; a project interface library's are flattened into the target, so a call
+--- linking both is not among them.
+local function imported_link_calls_of(target, reply)
+  local imported, project = {}, {}
+  for _, link in ipairs(target.linkLibraries or {}) do
+    if link.id ~= nil and link.backtrace ~= nil then
+      local abstract = reply.abstract[plan.name_of_id(link.id)]
+      if abstract ~= nil and abstract.imported then imported[link.backtrace] = true
+      else project[link.backtrace] = true end
+    end
+  end
+  for backtrace in pairs(project) do imported[backtrace] = nil end
+  return imported
+end
+
+local function compile_options_of(group, target, reply, configuration)
   local options = {}
-  local defaults = default_flags_of(cache, group.language or "C", configuration)
+  local defaults = default_flags_of(reply.cache, group.language or "C", configuration)
+  local imported_calls = imported_link_calls_of(target, reply)
   for index, fragment in ipairs(group.compileCommandFragments or {}) do
     local is_default = index == 1 and defaults ~= nil
                        and string.sub(fragment.fragment, 1, #defaults) == defaults
-    if not is_default then options[#options + 1] = as_one_option(fragment.fragment) end
+    local is_imported = fragment.backtrace ~= nil and imported_calls[fragment.backtrace]
+    if not is_default and not is_imported then options[#options + 1] = as_one_option(fragment.fragment) end
   end
   return options
+end
+
+--- False when CMake's own first fragment asks for the standard without GNU extensions, as `-std=c11`
+--- and `-std=c++11` do against `-std=gnu11`; nil leaves CMake's default.
+local function extensions_of(group)
+  if group.languageStandard == nil then return nil end
+  local first = (group.compileCommandFragments or {})[1]
+  if first == nil then return nil end
+  for flag in string.gmatch(first.fragment, "%S+") do
+    if string.match(flag, "^%-std=c") then return false end
+  end
+  return nil
 end
 
 --- The group's include directories, plain or `SYSTEM` as `system` asks.
@@ -159,8 +196,9 @@ local function target_entry(target, reply, root, configuration, imported)
     includes = nonempty(include_paths(group, reply, root, false)),
     systemIncludes = nonempty(include_paths(group, reply, root, true)),
     defines = nonempty(defines_of(group)),
-    compileOptions = nonempty(compile_options_of(group, reply.cache, configuration)),
+    compileOptions = nonempty(compile_options_of(group, target, reply, configuration)),
     standard = standard,
+    extensions = extensions_of(group),
     outputName = output_name_of(target),
     links = nonempty(links),
     systemLinks = nonempty(system),
