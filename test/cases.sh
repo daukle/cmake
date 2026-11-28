@@ -189,9 +189,8 @@ tree_has_paths() {
 }
 
 # A migrate case asserts its exit code (expect-exit.txt), then what the output
-# and the files it names carry and lack, with the same expect-output.txt,
-# expect-contains.txt, expect-blocks.txt and expect-lacks.txt every other case
-# uses, then expect-manifest.txt, then the paths it expects present and absent.
+# carries (expect-output.txt), then expect-manifest.txt, then the paths it
+# expects present and absent.
 # A case with after-migrate then runs each daukle command it lists, in order,
 # each of which must succeed, and their output must carry
 # expect-after-output.txt: what proves a build still works once the migration
