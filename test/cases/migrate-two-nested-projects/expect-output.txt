@@ -1,0 +1,1 @@
+project(second VERSION 4.5.6) in second/CMakeLists.txt names a project below the root, so the manifest keeps its own name and version
