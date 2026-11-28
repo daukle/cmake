@@ -28,6 +28,19 @@ local function visibility_groups(private, public, interface)
   return groups
 end
 
+--- The distinct build directories the tests run in, in the order they are first used.
+local function build_directories_of(tests)
+  local directories, seen = {}, {}
+  for _, test in ipairs(tests) do
+    local directory = type(test.workingDirectory) == "table" and test.workingDirectory.build or nil
+    if directory ~= nil and not seen[directory] then
+      seen[directory] = true
+      directories[#directories + 1] = directory
+    end
+  end
+  return directories
+end
+
 local function render(spec)
   local out = {}
   local function put(line) out[#out + 1] = line end
@@ -243,12 +256,18 @@ local function render(spec)
   if #spec.tests > 0 then
     put("")
     put("enable_testing()")
+    for _, directory in ipairs(build_directories_of(spec.tests)) do
+      put(string.format('file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/%s")', directory))
+    end
     for _, test in ipairs(spec.tests) do
       local words = { "NAME", test.name, "COMMAND", test.target }
       for _, argument in ipairs(test.args) do
         words[#words + 1] = type(argument) == "table" and source_path(argument.path) or string.format('"%s"', argument)
       end
-      if test.workingDirectory ~= nil then
+      if type(test.workingDirectory) == "table" then
+        words[#words + 1] = string.format('WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/%s"',
+                                          test.workingDirectory.build)
+      elseif test.workingDirectory ~= nil then
         words[#words + 1] = "WORKING_DIRECTORY " .. source_path(test.workingDirectory)
       end
       put(string.format("add_test(%s)", table.concat(words, " ")))

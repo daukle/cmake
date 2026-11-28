@@ -36,13 +36,29 @@ local function checked_test_target(value, at, executables)
   return value
 end
 
+local function is_build_directory(value)
+  return type(value) == "table" and type(value.build) == "string"
+end
+
+--- A test's working directory: a project directory as a string, or `{ build = "<dir>" }`, a
+--- directory of the build, which the generated build creates before the tests run.
 local function checked_working_directory(value, at)
   if value == nil then return nil end
+  local key = at .. ".workingDirectory"
+  if is_build_directory(value) then
+    for other in pairs(value) do
+      if other ~= "build" then
+        error(string.format('%s is a directory as a string or { build = "..." } and nothing else,'
+                            .. ' and it holds "%s"', key, tostring(other)), 0)
+      end
+    end
+    return { build = values.path_list({ value.build }, key, "directories", "directory")[1] }
+  end
   if type(value) ~= "string" then
-    error(string.format('%s.workingDirectory must be a directory as a string, not a %s', at,
+    error(string.format('%s must be a directory as a string or { build = "..." }, not a %s', key,
                         type(value)), 0)
   end
-  return values.path_list({ value }, at .. ".workingDirectory", "directories", "directory")[1]
+  return values.path_list({ value }, key, "directories", "directory")[1]
 end
 
 --- @implNote each label is one word, because the labels are joined with ";" into one CMake list.
