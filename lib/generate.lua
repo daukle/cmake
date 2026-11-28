@@ -234,7 +234,9 @@ local function render(spec)
     put("enable_testing()")
     for _, test in ipairs(spec.tests) do
       local words = { "NAME", test.name, "COMMAND", test.target }
-      for _, argument in ipairs(test.args) do words[#words + 1] = string.format('"%s"', argument) end
+      for _, argument in ipairs(test.args) do
+        words[#words + 1] = type(argument) == "table" and source_path(argument.path) or string.format('"%s"', argument)
+      end
       if test.workingDirectory ~= nil then
         words[#words + 1] = "WORKING_DIRECTORY " .. source_path(test.workingDirectory)
       end
