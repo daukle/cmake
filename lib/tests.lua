@@ -68,6 +68,39 @@ local function checked_timeout(value, at)
   return string.format("%d", value)
 end
 
+local function is_path_argument(value)
+  if type(value) ~= "table" then return false end
+  for key in pairs(value) do
+    if key ~= "path" then return false end
+  end
+  return type(value.path) == "string"
+end
+
+local function check_argument(argument, key)
+  if type(argument) == "string" then
+    values.cmake_text_list({ argument }, key, "arguments", "argument")
+  elseif is_path_argument(argument) then
+    values.path_list({ argument.path }, key, "paths", "path")
+  elseif type(argument) == "table" then
+    error(string.format('%s holds a table, and an argument table is { path = "..." } and nothing else', key), 0)
+  else
+    error(string.format('"%s" must name an argument as a string or { path = "..." }, not a %s', key,
+                        type(argument)), 0)
+  end
+end
+
+--- A test's arguments: each a string, passed as written, or `{ path = "..." }`, a project file
+--- the generated build spells from the project root.
+local function checked_args(value, at)
+  local key = at .. ".args"
+  if value == nil then return {} end
+  if type(value) ~= "table" or is_path_argument(value) then
+    error(string.format('"%s" must be a list of arguments, not a %s', key, type(value)), 0)
+  end
+  for _, argument in ipairs(value) do check_argument(argument, key) end
+  return value
+end
+
 --- @implNote each name is one word, because the names are joined with ";" into one CMake list.
 local function checked_names(value, at, key)
   local list = values.cmake_text_list(value, at .. "." .. key, "names", "name") or {}
@@ -128,7 +161,7 @@ local function tests_of(config, targets)
     out[index] = {
       name = checked_test_name(entry.name, at, seen),
       target = checked_test_target(entry.target, at, executables),
-      args = values.cmake_text_list(entry.args, at .. ".args", "arguments", "argument") or {},
+      args = checked_args(entry.args, at),
       workingDirectory = checked_working_directory(entry.workingDirectory, at),
       labels = checked_labels(entry.labels, at),
       timeout = checked_timeout(entry.timeout, at),

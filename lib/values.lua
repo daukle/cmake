@@ -39,8 +39,9 @@ local function string_list(value, key, plural, singular)
   end
   for index = 1, #value do
     if type(value[index]) ~= "string" then
-      error(string.format('"%s" must name a %s as a string, not a %s',
-                          key, singular, type(value[index])), 0)
+      local article = string.match(singular, "^[aeiou]") and "an" or "a"
+      error(string.format('"%s" must name %s %s as a string, not a %s',
+                          key, article, singular, type(value[index])), 0)
     end
   end
   return value
