@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(stopped LANGUAGES C)
+function(require_host_library)
+  message(FATAL_ERROR "the host library is missing")
+endfunction()
+require_host_library()
+add_executable(app main.c)
