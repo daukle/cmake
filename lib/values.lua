@@ -71,6 +71,52 @@ local function path_list(value, key, plural, singular)
   return list
 end
 
+local function is_define_table(value)
+  if type(value) ~= "table" or type(value.name) ~= "string" then return false end
+  local fields = 0
+  for key in pairs(value) do
+    if key ~= "name" and key ~= "string" and key ~= "path" then return false end
+    fields = fields + 1
+  end
+  return fields == 2 and (type(value.string) == "string" or type(value.path) == "string")
+end
+
+--- @implNote a path lands inside `$<PATH:...>`, where "," separates its arguments and ">" ends it.
+local function check_define_table(define, key)
+  if string.match(define.name, "^[%a_][%w_]*$") == nil then
+    error(string.format('"%s" names a define "%s", and a define name is a C identifier', key, define.name), 0)
+  end
+  if define.string ~= nil then
+    reject_escapes(define.string, key)
+    return
+  end
+  path_list({ define.path }, key, "paths", "path")
+  if string.find(define.path, "[,>]") ~= nil then
+    error(string.format('"%s" may not carry "," or ">" in a define path, and "%s" does', key, define.path), 0)
+  end
+end
+
+--- A list of defines: each a string as written, `{ name, string }`, a C string literal, or
+--- `{ name, path }`, a project file's absolute path as a C string.
+local function define_list(value, key)
+  if value == nil then return nil end
+  if type(value) ~= "table" then
+    error('"' .. key .. '" must be a list of definitions, not a ' .. type(value), 0)
+  end
+  for _, define in ipairs(value) do
+    if type(define) == "string" then
+      reject_escapes(define, key)
+    elseif is_define_table(define) then
+      check_define_table(define, key)
+    elseif type(define) == "table" then
+      error(string.format('%s holds a table, and a define table is { name, string } or { name, path }', key), 0)
+    else
+      error(string.format('"%s" must name a definition as a string or a table, not a %s', key, type(define)), 0)
+    end
+  end
+  return value
+end
+
 --- @implNote an allowlist rather than escapes_cmake, because an entry lands
 --- UNQUOTED on the link line, where whitespace, "(" and "#" also end it.
 local SYSTEM_LIBRARY_SHAPE = "^[%w_%.%+%-/:]+$"
@@ -129,6 +175,7 @@ return {
   string_list = string_list,
   cmake_text_list = cmake_text_list,
   path_list = path_list,
+  define_list = define_list,
   system_library_list = system_library_list,
   scalar_version = scalar_version,
 }
