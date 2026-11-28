@@ -52,11 +52,40 @@ local function is_project_interface(reply, name)
   return abstract ~= nil and not abstract.imported
 end
 
-local function source_lines(target, base, project_root)
+local function is_object_library(reply, name)
+  local target = reply.targets[name]
+  return target ~= nil and target.type == "OBJECT_LIBRARY"
+end
+
+--- The project `OBJECT` library a compiled source is an object file of, else nil.
+--- @implNote a Visual Studio build spells the configuration directory `$(Configuration)` in a
+--- source path and resolves it in the library's artifacts.
+local function object_library_of(source, reply)
+  if not source.isGenerated then return nil end
+  local path = string.gsub(source.path, "%$%(Configuration%)", reply.configuration or "")
+  local full = absolute(path, reply.source_root)
+  for name, target in pairs(reply.targets) do
+    if target.type == "OBJECT_LIBRARY" then
+      for _, artifact in ipairs(target.artifacts or {}) do
+        if absolute(artifact.path, reply.build_root) == full then return name end
+      end
+    end
+  end
+  return nil
+end
+
+--- @implNote an object library's objects are named by the library, because their paths lie in
+--- each build's own directory.
+local function source_lines(reply, target, base, project_root)
   local lines = {}
   for _, source in ipairs(target.sources or {}) do
-    local kind = source.isGenerated and "source-generated" or "source"
-    lines[#lines + 1] = path_line(kind, source.path, base, project_root)
+    local library = object_library_of(source, reply)
+    if library ~= nil then
+      lines[#lines + 1] = "  objects-of " .. library
+    else
+      local kind = source.isGenerated and "source-generated" or "source"
+      lines[#lines + 1] = path_line(kind, source.path, base, project_root)
+    end
   end
   table.sort(lines)
   return lines
@@ -85,12 +114,17 @@ local function group_lines(group, base, project_root)
   return lines
 end
 
+--- @implNote a link to an object library adds its objects, which the source lines already name,
+--- and its usage requirements, which the group lines already compare; `$<TARGET_OBJECTS>` adds
+--- the same objects with no link, so leaving the link out lets the two spellings compare equal.
 local function link_lines(reply, target)
   local lines = {}
   for _, link in ipairs(target.linkLibraries or {}) do
     if link.id ~= nil then
       local name = name_of_id(link.id)
-      if not is_project_interface(reply, name) then lines[#lines + 1] = "  link " .. name end
+      if not is_project_interface(reply, name) and not is_object_library(reply, name) then
+        lines[#lines + 1] = "  link " .. name
+      end
     elseif link.fragment ~= nil then
       lines[#lines + 1] = "  link-fragment " .. link.fragment
     end
@@ -137,7 +171,7 @@ local function target_block(reply, target, project_root)
   local lines = { string.format("target %s %s", target.name, target.type),
                   "  output " .. (target.nameOnDisk or "-") }
   if is_dashboard_target(target) then return table.concat(lines, "\n") end
-  append(lines, source_lines(target, base, project_root))
+  append(lines, source_lines(reply, target, base, project_root))
   for _, group in ipairs(target.compileGroups or {}) do append(lines, group_lines(group, base, project_root)) end
   append(lines, link_lines(reply, target))
   append(lines, flag_lines(target))
@@ -168,4 +202,4 @@ end
 
 return { FILE = FILE, text = text, normalised = normalised, project_relative = project_relative,
          name_of_id = name_of_id, is_project_interface = is_project_interface, is_listed = is_listed,
-         is_dashboard_target = is_dashboard_target }
+         is_dashboard_target = is_dashboard_target, object_library_of = object_library_of }
