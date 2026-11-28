@@ -1,6 +1,8 @@
 local values = daukle.require("lib/values")
 
 local KINDS = { executable = true, library = true }
+local LANGUAGE_ORDER = { "c", "c++" }
+local LANGUAGE_NAMES = { c = "C", ["c++"] = "C++" }
 local DEFAULT_SOURCES = {
   c = { "src/*.c" },
   ["c++"] = { "src/*.cpp", "src/*.cc", "src/*.cxx" },
@@ -49,7 +51,7 @@ local LIBRARY_KEYWORDS = {
      could ask for different generators. ]]
 local TARGET_KEYS = {
   name = true, kind = true, sources = true, standard = true, systemLinks = true,
-  libraryType = true, extensions = true, outputName = true,
+  libraryType = true, extensions = true, outputName = true, languageCompileOptions = true,
 }
 
 --- What reaches a target's consumers, each with the private key that does not.
@@ -61,6 +63,7 @@ local PRIVATE_KEY_OF = {}
 --- no manifest line: it builds nothing, so only what reaches its consumers can describe it.
 local REPLACEMENT_ON_AN_INTERFACE_LIBRARY = {
   sources = false, standard = false, systemLinks = false, extensions = false, outputName = false,
+  languageCompileOptions = false,
 }
 
 for _, family in ipairs(REQUIREMENT_FAMILIES) do
@@ -76,10 +79,11 @@ end
 -- or that a lifecycle verb already took.
 local RESERVED_TARGET_NAMES = { build = true, run = true, configure = true }
 
-local function default_sources(language)
-  local defaults = DEFAULT_SOURCES[language]
+local function default_sources(languages)
   local copy = {}
-  for index = 1, #defaults do copy[index] = defaults[index] end
+  for _, language in ipairs(languages) do
+    for _, glob in ipairs(DEFAULT_SOURCES[language]) do copy[#copy + 1] = glob end
+  end
   return copy
 end
 
@@ -225,6 +229,64 @@ local function checked_extensions(value, at)
   return value
 end
 
+--- A table keyed by language, each value read by `read_one`, refusing a key no language names.
+local function language_table(value, at, read_one)
+  if type(value) ~= "table" or #value > 0 then
+    error(string.format('"%s" must be a table keyed by language, such as { c = ..., "c++" = ... },'
+                        .. ' not a %s', at, type(value) == "table" and "list" or type(value)), 0)
+  end
+  local out = {}
+  for key, item in pairs(value) do
+    if LANGUAGE_NAMES[key] == nil then
+      error(string.format('"%s" names "%s", and its keys are the languages c and "c++"', at,
+                          tostring(key)), 0)
+    end
+    out[key] = read_one(item, at .. "." .. key)
+  end
+  return out
+end
+
+--- A value as a table keyed by language: a one-language project's single value under its language,
+--- or the table a project of both wrote.
+local function per_language(value, at, languages, read_one, example)
+  if value == nil then return nil end
+  if #languages == 1 then return { [languages[1]] = read_one(value, at) } end
+  if type(value) ~= "table" then
+    error(string.format('"%s" is one value, and this project compiles C and C++: write one per'
+                        .. ' language, such as %s', at, example), 0)
+  end
+  return language_table(value, at, read_one)
+end
+
+local function standard_of(value, at, languages)
+  return per_language(value, at, languages, values.scalar_version, '{ c = "11", "c++" = "17" }')
+end
+
+local function extensions_of(value, at, languages)
+  return per_language(value, at, languages, checked_extensions, "{ c = false }")
+end
+
+--- @implNote an option lands inside `$<$<COMPILE_LANGUAGE:C>:...>`, which ">" would end.
+local function language_option_list(value, at)
+  local list = values.cmake_text_list(value, at, "options", "option")
+  for _, option in ipairs(list or {}) do
+    if string.find(option, ">", 1, true) ~= nil then
+      error(string.format('"%s" may not carry ">", which ends the generator expression it lands in,'
+                          .. ' and "%s" does', at, option), 0)
+    end
+  end
+  return list
+end
+
+local function language_compile_options_of(value, at, languages)
+  if value == nil then return nil end
+  if #languages == 1 then
+    error(string.format('"%s" sets options per language, and this project compiles only %s: write'
+                        .. ' them in "compileOptions"', at, LANGUAGE_NAMES[languages[1]]), 0)
+  end
+  return language_table(value, at, language_option_list)
+end
+
 --- @implNote the name of the file CMake writes, and `cmake:run` starts it by that name, so only a
 --- plain file name is taken: a path would move the binary away from where the run looks.
 local function checked_output_name(value, at)
@@ -241,7 +303,7 @@ end
 --- never branches on which, which is the whole point: a generator that loops
 --- over one element is the same code that loops over five, and the special
 --- case for "the simple project" is how the number one got hardcoded here.
-local function targets_of(config, language, project_target, package_names)
+local function targets_of(config, languages, project_target, package_names)
   if config.targets == nil then
     --[[ The legacy shape, and it must stay BYTE identical: the one target is
          named after the project, takes the project-wide keys, and links every
@@ -252,7 +314,7 @@ local function targets_of(config, language, project_target, package_names)
       error('"kind" must be "executable" or "library", not "' .. tostring(kind) .. '"', 0)
     end
     local sources = values.path_list(config.sources, "sources", "globs", "glob")
-                    or default_sources(language)
+                    or default_sources(languages)
     if #sources == 0 then
       error('"sources" is empty, so there is nothing to compile', 0)
     end
@@ -267,8 +329,8 @@ local function targets_of(config, language, project_target, package_names)
       kind = kind,
       libraryKeyword = library_keyword,
       sources = sources,
-      standard = values.scalar_version(config.standard, "standard"),
-      extensions = checked_extensions(config.extensions, "extensions"),
+      standard = standard_of(config.standard, "standard", languages),
+      extensions = extensions_of(config.extensions, "extensions", languages),
       outputName = checked_output_name(config.outputName, "outputName"),
       systemLinks = values.system_library_list(config.systemLinks, "systemLinks") or {},
     }
@@ -327,7 +389,7 @@ local function targets_of(config, language, project_target, package_names)
       refuse_build_keys_on_an_interface_library(entry, at)
     else
       sources = values.path_list(entry.sources, at .. ".sources", "globs", "glob")
-                or default_sources(language)
+                or default_sources(languages)
       if #sources == 0 then
         error(string.format('%s has an empty "sources", so there is nothing to compile', at), 0)
       end
@@ -338,8 +400,10 @@ local function targets_of(config, language, project_target, package_names)
       kind = kind,
       libraryKeyword = library_keyword,
       sources = sources,
-      standard = values.scalar_version(entry.standard, at .. ".standard"),
-      extensions = checked_extensions(entry.extensions, at .. ".extensions"),
+      standard = standard_of(entry.standard, at .. ".standard", languages),
+      extensions = extensions_of(entry.extensions, at .. ".extensions", languages),
+      languageCompileOptions = language_compile_options_of(entry.languageCompileOptions,
+                                                           at .. ".languageCompileOptions", languages),
       outputName = checked_output_name(entry.outputName, at .. ".outputName"),
       systemLinks = values.system_library_list(entry.systemLinks, at .. ".systemLinks") or {},
     }
@@ -437,6 +501,7 @@ end
 
 return {
   KNOWN_KEYS = KNOWN_KEYS,
+  LANGUAGE_ORDER = LANGUAGE_ORDER,
   target_of = target_of,
   task_name_of = task_name_of,
   targets_of = targets_of,
