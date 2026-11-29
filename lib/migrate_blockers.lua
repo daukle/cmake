@@ -282,6 +282,40 @@ local function utility_blocker(target, where, run_targets)
   return blocker(target.name, refused.where, UTILITY_WHY .. ", and it " .. refused.why, LOGIC_ROW)
 end
 
+--- What blocks a target's visibility properties: a preset daukle/cmake does not write, or two that differ.
+local function visibility_blockers(target, writes, out)
+  local properties = (writes.target_properties or {})[target.name] or {}
+  local seen = nil
+  for _, name in ipairs({ "C_VISIBILITY_PRESET", "CXX_VISIBILITY_PRESET" }) do
+    local property = properties[name]
+    if property ~= nil and not values.VISIBILITY_PRESETS[property.value] then
+      out[#out + 1] = blocker(target.name, property.where, string.format('sets %s to "%s", which is not a preset'
+                              .. ' daukle/cmake writes', name, property.value), REQUIREMENTS_ROW)
+    elseif property ~= nil and seen ~= nil and seen.value ~= property.value then
+      out[#out + 1] = blocker(target.name, property.where, string.format('sets %s to "%s" and %s to "%s", and a'
+                              .. ' daukle/cmake target has one visibility', seen.name, seen.value, name,
+                              property.value), REQUIREMENTS_ROW)
+    elseif property ~= nil then
+      seen = { name = name, value = property.value }
+    end
+  end
+end
+
+local VISIBILITY_VARIABLES = { CMAKE_C_VISIBILITY_PRESET = true, CMAKE_CXX_VISIBILITY_PRESET = true,
+                               CMAKE_VISIBILITY_INLINES_HIDDEN = true }
+
+--- @implNote such a variable initialises the property of every target declared after it in its scope, which the
+--- translation does not follow; a target's own property it does.
+local function visibility_variable_blockers(writes, out)
+  for _, set in ipairs(writes.fetch ~= nil and writes.fetch.sets or {}) do
+    if VISIBILITY_VARIABLES[set.args[1]] then
+      out[#out + 1] = blocker("set(" .. set.args[1] .. ")", set.where, "gives the targets declared after it a"
+                              .. " visibility, which daukle/cmake carries only from a target's own property",
+                              REQUIREMENTS_ROW)
+    end
+  end
+end
+
 local function target_blockers(target, reply, root, translated_entry, writes, run_targets, fetched, out)
   local where = where_of(target, reply, root)
   if plan.is_dashboard_target(target) then return end
@@ -295,6 +329,7 @@ local function target_blockers(target, reply, root, translated_entry, writes, ru
     return
   end
   source_blockers(target, where, reply, root, writes, out)
+  visibility_blockers(target, writes, out)
   include_blockers(target, where, reply, root, writes, out)
   imported_link_blockers(target, where, reply, out)
   added_dependency_blockers(target, where, reply, out)
@@ -341,6 +376,7 @@ local function of(reply, root, translated, writes, run_targets, fetched)
     target_blockers(reply.targets[name], reply, root, entries[name], writes, run_targets, fetched, out)
   end
   directory_include_blockers(fetched, writes, out)
+  visibility_variable_blockers(writes, out)
   return out
 end
 

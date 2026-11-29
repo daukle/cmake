@@ -281,6 +281,29 @@ local function per_language(groups, read)
   return nil
 end
 
+--- The one preset a target's `<LANG>_VISIBILITY_PRESET` properties give, else nil; `migrate_blockers` names two
+--- that differ and a value daukle/cmake does not write.
+local function visibility_of(properties)
+  local preset = nil
+  for _, name in ipairs({ "C_VISIBILITY_PRESET", "CXX_VISIBILITY_PRESET" }) do
+    local property = properties[name]
+    if property ~= nil then
+      if not values.VISIBILITY_PRESETS[property.value] or (preset ~= nil and preset ~= property.value) then
+        return nil
+      end
+      preset = property.value
+    end
+  end
+  return preset
+end
+
+local function inlines_hidden_of(properties)
+  local property = properties.VISIBILITY_INLINES_HIDDEN
+  if property == nil then return nil end
+  if values.is_cmake_false(property.value) then return nil end
+  return true
+end
+
 --- @param of_both_languages whether the project compiles C and C++, where a standard and an
 --- extensions switch are written per language
 --- @param writes what the read's configure wrote, from `migrate_read.read`
@@ -292,6 +315,7 @@ local function target_entry(target, reply, root, configuration, imported, of_bot
   local groups = target.compileGroups or {}
   local group = groups[1] or {}
   local links, system = links_of(target, reply, imported, fetched_links)
+  local properties = (writes.target_properties or {})[target.name] or {}
   local function options_of(each) return nonempty(compile_options_of(each, target, reply, configuration)) end
   local entry = {
     name = target.name,
@@ -304,6 +328,8 @@ local function target_entry(target, reply, root, configuration, imported, of_bot
     standard = standard_of(group),
     extensions = extensions_of(group),
     outputName = output_name_of(target),
+    visibility = visibility_of(properties),
+    inlinesHidden = inlines_hidden_of(properties),
     links = nonempty(links),
     systemLinks = nonempty(system),
   }

@@ -38,6 +38,7 @@ version = "4.4"
 | `features` | none | CMake compile features, e.g. `["c_std_11"]` |
 | `extensions` | CMake's | `true` or `false`, the compiler's language extensions; per language in a project of both |
 | `outputName` | the target's name | the file name CMake writes, which `cmake:run` starts |
+| `visibility`, `inlinesHidden` | CMake's | the symbol visibility preset (`"default"`, `"hidden"`, `"protected"`, `"internal"`) and whether inline functions are hidden |
 | `libraryType` | none | on a library, `"static"`, `"shared"`, `"module"` or `"object"`; `"interface"` only under `targets` |
 | `buildType` | `"Debug"` | the CMake build type |
 | `generator` | none | passed to `-G`; see the generator note below |
@@ -75,7 +76,8 @@ version = "4.4"
   links   = ["greet"]
 ```
 
-A target owns `name`, `kind`, `sources`, `standard`, `extensions`, `outputName`, `systemLinks`,
+A target owns `name`, `kind`, `sources`, `standard`, `extensions`, `outputName`, `visibility`, `inlinesHidden`,
+`systemLinks`,
 `languageCompileOptions` and the usage requirements `includes`, `systemIncludes`, `defines`, `links`,
 `compileOptions`, `linkOptions` and `features`, and a library also `libraryType` and the `public*` and `interface*`
 form of each usage requirement; everything else stays project wide.
@@ -102,6 +104,8 @@ that provides them rather than setting one; `interfaceFeatures` on a header-only
 says which standard its headers need. **`extensions`** turns the compiler's language extensions
 on or off (`C_EXTENSIONS`, `CXX_EXTENSIONS`). **`outputName`** names the file CMake writes for the
 target, a plain file name with no directory, and `cmake:run` starts an executable by that name.
+**`visibility`** sets `<LANG>_VISIBILITY_PRESET` for every language of the project and **`inlinesHidden`** sets
+`VISIBILITY_INLINES_HIDDEN`; a compiler without visibility flags, such as MSVC, ignores both, as CMake does.
 
 **A library's `libraryType` is `static`, `shared`, `module` or `object`**, rendered as that
 `add_library` keyword; without it no keyword is written and `BUILD_SHARED_LIBS` decides. A shared or

@@ -474,17 +474,13 @@ end
 --- @implNote a call counts when it ran before the make-available in its directory or an ancestor: an ancestor's
 --- call that ran before it ran before the directory was added, and a directory's settings are not scoped by a
 --- function or a `block()`.
-local FALSE_WORDS = { [""] = true, ["0"] = true, OFF = true, NO = true, FALSE = true, N = true, IGNORE = true,
-                      NOTFOUND = true }
-
 --- The `set(CMAKE_INCLUDE_DIRECTORIES_BEFORE)` to a true value that runs before the make-available where it is
 --- inherited, else nil.
 local function includes_first_set(fetch, made_available)
   for _, set in ipairs(fetch.sets) do
-    local value = string.upper(set.args[2] or "")
     if set.args[1] == "CMAKE_INCLUDE_DIRECTORIES_BEFORE" and not set.unset and set.order < made_available.order
-       and inherits_from(fetch.parents, made_available.directory, set.directory) and not FALSE_WORDS[value]
-       and string.match(value, "%-NOTFOUND$") == nil then
+       and inherits_from(fetch.parents, made_available.directory, set.directory)
+       and not values.is_cmake_false(set.args[2] or "") then
       return set
     end
   end

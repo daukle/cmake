@@ -413,6 +413,17 @@ local function render(spec)
       put(string.format('set_target_properties(%s PROPERTIES OUTPUT_NAME "%s")', target.name,
                         target.outputName))
     end
+    if target.visibility ~= nil then
+      local words = {}
+      for _, language in ipairs(spec.languages) do
+        words[#words + 1] = string.format("%s_VISIBILITY_PRESET %s", language.cmake, target.visibility)
+      end
+      put(string.format("set_target_properties(%s PROPERTIES %s)", target.name, table.concat(words, " ")))
+    end
+    if target.inlinesHidden ~= nil then
+      put(string.format("set_target_properties(%s PROPERTIES VISIBILITY_INLINES_HIDDEN %s)", target.name,
+                        target.inlinesHidden and "ON" or "OFF"))
+    end
   end
 
   put(string.format("cmake_minimum_required(VERSION %s)", spec.minimum_required))

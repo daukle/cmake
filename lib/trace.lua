@@ -323,12 +323,53 @@ local function record_fetch_command(state, kind, args, where, order, scope, dire
                                                 directory = directory }
 end
 
+--- The target properties a target entry carries from the trace rather than the file API, which reports only the
+--- flags they become on the compilers that have them.
+local CARRIED_TARGET_PROPERTIES = { C_VISIBILITY_PRESET = true, CXX_VISIBILITY_PRESET = true,
+                                    VISIBILITY_INLINES_HIDDEN = true }
+
+local function record_target_property(state, targets, name, value, where)
+  if not CARRIED_TARGET_PROPERTIES[name] then return end
+  for _, target in ipairs(targets) do
+    state.target_properties[target] = state.target_properties[target] or {}
+    state.target_properties[target][name] = { value = value, where = where }
+  end
+end
+
+local SET_PROPERTY_MODES = { APPEND = true, APPEND_STRING = true }
+
+--- @implNote an appended value is recorded as the whole value, which is what it is on a property nothing set before.
+local function record_target_properties(state, command, args, where)
+  local targets = {}
+  if command == "set_target_properties" then
+    for index, argument in ipairs(args) do
+      if argument == "PROPERTIES" then
+        for at = index + 1, #args - 1, 2 do record_target_property(state, targets, args[at], args[at + 1], where) end
+        return
+      end
+      targets[#targets + 1] = argument
+    end
+    return
+  end
+  if args[1] ~= "TARGET" then return end
+  for index = 2, #args do
+    if args[index] == "PROPERTY" then
+      local value = {}
+      for at = index + 2, #args do value[#value + 1] = args[at] end
+      return record_target_property(state, targets, args[index + 1], table.concat(value, ";"), where)
+    end
+    if not SET_PROPERTY_MODES[args[index]] then targets[#targets + 1] = args[index] end
+  end
+end
+
 local function visit(entry, from_relative, roots, state, order, scope, listfile)
   local where = from_relative .. ":" .. string.format("%d", entry.line or 0)
   local args = entry.args or {}
   local command = string.lower(entry.cmd)
   if FETCH_COMMANDS[command] ~= nil then
     record_fetch_command(state, FETCH_COMMANDS[command], args, where, order, scope, directory_of(listfile))
+  elseif command == "set_target_properties" or command == "set_property" then
+    record_target_properties(state, command, args, where)
   elseif command == "add_subdirectory" and args[1] ~= nil then
     state.fetch.parents[plan.absolute(args[1], directory_of(listfile))] = directory_of(listfile)
   elseif DIRECTORY_COMMANDS[command] then
@@ -445,7 +486,7 @@ end
 --- cheap.
 local TRACED = { file = true, configure_file = true, project = true, add_custom_target = true, set = true,
                  unset = true, option = true, cmake_dependent_option = true, list = true, string = true }
-TRACED.add_subdirectory = true
+TRACED.add_subdirectory, TRACED.set_target_properties, TRACED.set_property = true, true, true
 for command in pairs(DIRECTORY_COMMANDS) do TRACED[command] = true end
 
 local function track_block(state, command, global, order)
@@ -489,6 +530,7 @@ end
 
 local function new_state(roots)
   return { files = {}, projects = {}, sources = {}, custom_targets = {}, calls = {}, functions = {}, blocks = {},
+           target_properties = {},
            fetch = { declared = {}, made_available = {}, populated = {}, sets = {}, touches = {}, reads = {},
                      writes = {}, nested_declared = {}, parent_sets = {}, directory_calls = {}, parents = {},
                      seen = {} },
@@ -498,7 +540,9 @@ end
 --- Every file the project's own CMake files wrote into the build, in trace order, the last writer
 --- winning: `written` holds `{ parts, where, refused, unspellable }` for `file(WRITE)` and
 --- `file(APPEND)`, `configured` holds `{ template, where }` for `configure_file`, and `custom_targets` holds
---- `{ words, where }` by name for `add_custom_target`, its words after the name as the trace expanded them.
+--- `{ words, where }` by name for `add_custom_target`, its words after the name as the trace expanded them, and
+--- `target_properties` holds each target's `CARRIED_TARGET_PROPERTIES` as `{ value, where }` by property name, the
+--- last call winning.
 --- `fetch` holds what FetchContent did: `declared` by lowercased name `{ name, args, where, order, conflict }`,
 --- `made_available` and `populated` as `{ names, where, order, scope, directory }` in trace order, the
 --- project's own `directory_calls` (`include_directories`, `add_compile_options`, `add_definitions` and the
@@ -535,7 +579,8 @@ local function scan(trace_text, roots)
     else configured[path] = { template = file.template, where = file.where } end
   end
   state.fetch.seen = nil
-  return { written = written, configured = configured, custom_targets = state.custom_targets, fetch = state.fetch }
+  return { written = written, configured = configured, custom_targets = state.custom_targets, fetch = state.fetch,
+           target_properties = state.target_properties }
 end
 
 --- The plan's line for each file a fetched project of `names` wrote, read back from the build that ran it.

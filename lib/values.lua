@@ -245,7 +245,20 @@ local function carries_a_language_wide_flag(option)
   return false
 end
 
+local VISIBILITY_PRESETS = { default = true, hidden = true, protected = true, internal = true }
+
+local FALSE_WORDS = { [""] = true, ["0"] = true, OFF = true, NO = true, FALSE = true, N = true, IGNORE = true,
+                      NOTFOUND = true }
+
+--- Whether `if(<word>)` reads a value as false.
+local function is_cmake_false(word)
+  local upper = string.upper(word)
+  return FALSE_WORDS[upper] == true or string.match(upper, "%-NOTFOUND$") ~= nil
+end
+
 return {
+  VISIBILITY_PRESETS = VISIBILITY_PRESETS,
+  is_cmake_false = is_cmake_false,
   carries_a_language_wide_flag = carries_a_language_wide_flag,
   escapes_cmake = escapes_cmake,
   escapes_a_quoted_argument = escapes_a_quoted_argument,
