@@ -1,0 +1,1 @@
+run-app: is a UTILITY target, which daukle/cmake does not declare, and it passes "a&b" without VERBATIM, where a shell reads it
