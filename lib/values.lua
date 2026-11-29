@@ -72,6 +72,62 @@ local function path_list(value, key, plural, singular, within)
   return list
 end
 
+local function names_the_build_root(path)
+  for segment in string.gmatch(path, "[^/]+") do
+    if segment ~= "." then return false end
+  end
+  return true
+end
+
+--- A path in the build directory, which the generated build spells from `${CMAKE_BINARY_DIR}`.
+--- @param advice what naming the build root itself would amount to, for the refusal
+local function checked_build_path(path, key, plural, singular, advice)
+  path_list({ path }, key, plural, singular, "the build directory")
+  if names_the_build_root(path) then
+    error(string.format('"%s" names the build root itself with "%s", which is %s', key, path, advice), 0)
+  end
+  return path
+end
+
+--- Whether a value is `{ build = "..." }` and nothing else.
+local function is_build_table(value)
+  if type(value) ~= "table" or type(value.build) ~= "string" then return false end
+  for key in pairs(value) do
+    if key ~= "build" then return false end
+  end
+  return true
+end
+
+local function count_of(value)
+  local count = 0
+  for _ in pairs(value) do count = count + 1 end
+  return count
+end
+
+--- A list of include directories: each a project directory as a string, or `{ build = "..." }`
+--- for one in the build directory.
+local function include_list(value, key)
+  if value == nil then return nil end
+  if type(value) ~= "table" or is_build_table(value) then
+    error('"' .. key .. '" must be a list of directories, not a ' .. type(value), 0)
+  end
+  if count_of(value) ~= #value then
+    error('"' .. key .. '" must be a list of directories, not a table of named keys', 0)
+  end
+  for _, include in ipairs(value) do
+    if is_build_table(include) then
+      checked_build_path(include.build, key, "directories", "directory",
+                         "the whole build, which a target does not include: name a directory in it")
+    elseif type(include) == "table" then
+      error(string.format('"%s" holds a table, and an include table is { build = "..." } and nothing else',
+                          key), 0)
+    else
+      path_list({ include }, key, "directories", "directory")
+    end
+  end
+  return value
+end
+
 local function is_define_table(value)
   if type(value) ~= "table" or type(value.name) ~= "string" then return false end
   local fields = 0
@@ -187,6 +243,10 @@ return {
   string_list = string_list,
   cmake_text_list = cmake_text_list,
   path_list = path_list,
+  checked_build_path = checked_build_path,
+  is_build_table = is_build_table,
+  count_of = count_of,
+  include_list = include_list,
   define_list = define_list,
   system_library_list = system_library_list,
   scalar_version = scalar_version,

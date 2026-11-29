@@ -36,23 +36,8 @@ local function checked_test_target(value, at, executables)
   return value
 end
 
-local function names_the_build_root(path)
-  for segment in string.gmatch(path, "[^/]+") do
-    if segment ~= "." then return false end
-  end
-  return true
-end
-
 local ROOT_WORKING_DIRECTORY_ADVICE = "the default working directory of ctest, so omit it"
 local ROOT_ARGUMENT_ADVICE = "no path in the build, so name something in it"
-
-local function checked_build_path(path, key, plural, singular, advice)
-  values.path_list({ path }, key, plural, singular, "the build directory")
-  if names_the_build_root(path) then
-    error(string.format('"%s" names the build root itself with "%s", which is %s', key, path, advice), 0)
-  end
-  return path
-end
 
 local function is_build_directory(value)
   return type(value) == "table" and type(value.build) == "string"
@@ -68,7 +53,7 @@ local function checked_working_directory(value, at)
                             .. ' and it holds "%s"', key, tostring(other)), 0)
       end
     end
-    return { build = checked_build_path(value.build, key, "directories", "directory",
+    return { build = values.checked_build_path(value.build, key, "directories", "directory",
                                            ROOT_WORKING_DIRECTORY_ADVICE) }
   end
   if type(value) ~= "string" then
@@ -115,7 +100,7 @@ local function check_argument(argument, key)
   elseif is_argument_table(argument, "path") then
     values.path_list({ argument.path }, key, "paths", "path")
   elseif is_argument_table(argument, "build") then
-    checked_build_path(argument.build, key, "paths", "path", ROOT_ARGUMENT_ADVICE)
+    values.checked_build_path(argument.build, key, "paths", "path", ROOT_ARGUMENT_ADVICE)
   elseif type(argument) == "table" then
     error(string.format('%s holds a table, and an argument table is { path = "..." } or { build = "..." }'
                         .. ' and nothing else', key), 0)
