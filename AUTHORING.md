@@ -434,6 +434,28 @@ known only once CMake has configured it. On the one-target shape the target link
 `builds-against-a-fetched-project` fetches a local archive its `setup.sh` builds and digests, sets one
 variable of each kind, and runs the result.
 
+**A fetched project inherits the directory settings in force where it is made available**, which an entry
+gives in `directory`:
+
+```toml
+  [toolchains.cmake.fetched.directory]
+  includes       = [{ build = "." }, "src"]
+  compileOptions = ["-Wno-deprecated"]
+  defines        = ["HAVE_ZLIB", { name = "DATA", path = "data/table.txt" }]
+  linkOptions    = ["-Wl,--as-needed"]
+```
+
+Each list takes the forms a target's key of the same name takes. Inside the entry's block, after its
+variables, they render as `include_directories(...)`, `add_compile_options(...)`,
+`add_compile_definitions(...)` and `add_link_options(...)`, in that order, then the
+`FetchContent_MakeAvailable`, and after it each directory property one of them added to
+(`INCLUDE_DIRECTORIES`, `COMPILE_OPTIONS`, `COMPILE_DEFINITIONS`, `LINK_OPTIONS`) is set back to what it was
+before: a block scopes variables and not directory properties, and a project target, declared later, must not
+inherit what only the fetched project did. An empty `directory` table is refused, and so is an include outside
+the project and the build. `builds-a-fetched-project-with-a-directory-include` builds a fetched library that
+reaches a header and a define only through `directory`, and an executable after it that fails to compile if
+either leaked to it.
+
 ## Tasks
 
 `cmake:configure`, `cmake:build` (depends on configure), `cmake:run` and `cmake:test` (each

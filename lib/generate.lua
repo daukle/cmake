@@ -2,6 +2,14 @@ local values = daukle.require("lib/values")
 
 local RUNTIME_DIRECTORY = "bin"
 
+--- The directory settings of a fetched entry, in the order they render, with the command and the property.
+local DIRECTORY_SETTINGS = {
+  { key = "includes", command = "include_directories", property = "INCLUDE_DIRECTORIES" },
+  { key = "compileOptions", command = "add_compile_options", property = "COMPILE_OPTIONS" },
+  { key = "defines", command = "add_compile_definitions", property = "COMPILE_DEFINITIONS" },
+  { key = "linkOptions", command = "add_link_options", property = "LINK_OPTIONS" },
+}
+
 local NAME_LIST_PROPERTIES = {
   { key = "depends", property = "DEPENDS" },
   { key = "fixturesSetup", property = "FIXTURES_SETUP" },
@@ -224,6 +232,53 @@ local function render(spec)
     put("")
   end
 
+  --- A define table as one quoted CMake argument: its value a C string literal, a path absolute.
+  local function quoted_define(define)
+    local value = define.string
+    if define.path ~= nil then
+      value = string.format("$<PATH:ABSOLUTE_PATH,NORMALIZE,%s/%s,${CMAKE_CURRENT_SOURCE_DIR}>", spec.root, define.path)
+    end
+    return string.format('"%s=\\"%s\\""', define.name, value)
+  end
+
+  local function quoted_item(item)
+    if type(item) == "table" then return quoted_define(item) end
+    return string.format('"%s"', item)
+  end
+
+  --- The directory settings a fetched entry gives, each with the property it lands in and its words.
+  local function directory_settings_of(entry)
+    local settings = {}
+    for _, setting in ipairs(DIRECTORY_SETTINGS) do
+      local items = entry.directory ~= nil and entry.directory[setting.key] or {}
+      if #items > 0 then
+        local words = {}
+        for index, item in ipairs(items) do
+          words[index] = setting.key == "includes" and include_word(item) or quoted_item(item)
+        end
+        settings[#settings + 1] = { property = setting.property, command = setting.command, words = words }
+      end
+    end
+    return settings
+  end
+
+  --- @implNote a `block()` scopes variables and not directory properties, so each property a setting adds to is
+  --- read before and set back after the make-available: the subdirectory took its copy when it was added, and a
+  --- project target declared later must not inherit what only the fetched project did in the original.
+  local function put_directory_make_available(entry)
+    local settings = directory_settings_of(entry)
+    for _, setting in ipairs(settings) do
+      put(string.format("  get_directory_property(DAUKLE_%s %s)", setting.property, setting.property))
+    end
+    for _, setting in ipairs(settings) do
+      put(string.format("  %s(%s)", setting.command, table.concat(setting.words, " ")))
+    end
+    put(string.format("  FetchContent_MakeAvailable(%s)", entry.name))
+    for _, setting in ipairs(settings) do
+      put(string.format('  set_directory_properties(PROPERTIES %s "${DAUKLE_%s}")', setting.property, setting.property))
+    end
+  end
+
   --- @implNote every declaration comes first, because FetchContent keeps the first declaration of a name and a
   --- fetched project may declare one the manifest pins; then each entry's variables and its make-available in
   --- its own `block()`, so a normal variable reaches no project target and no other entry, while a `FORCE`d
@@ -242,7 +297,7 @@ local function render(spec)
       for _, variable in ipairs(entry.variables) do
         put(string.format('  set(%s "%s")', variable.name, variable.value))
       end
-      put(string.format("  FetchContent_MakeAvailable(%s)", entry.name))
+      put_directory_make_available(entry)
       put("endblock()")
     end
   end
@@ -259,23 +314,12 @@ local function render(spec)
     if #groups > 0 then put(")") end
   end
 
-  --- A define table as one quoted CMake argument: its value a C string literal, a path absolute.
-  local function quoted_define(define)
-    local value = define.string
-    if define.path ~= nil then
-      value = string.format("$<PATH:ABSOLUTE_PATH,NORMALIZE,%s/%s,${CMAKE_CURRENT_SOURCE_DIR}>", spec.root, define.path)
-    end
-    return string.format('"%s=\\"%s\\""', define.name, value)
-  end
-
   local function put_quoted_groups(command, target_name, groups)
     if #groups == 0 then return end
     local words = {}
     for _, group in ipairs(groups) do
       local quoted = {}
-      for index, item in ipairs(group.items) do
-        quoted[index] = type(item) == "table" and quoted_define(item) or string.format('"%s"', item)
-      end
+      for index, item in ipairs(group.items) do quoted[index] = quoted_item(item) end
       words[#words + 1] = group.keyword .. " " .. table.concat(quoted, " ")
     end
     put(string.format("%s(%s %s)", command, target_name, table.concat(words, " ")))
