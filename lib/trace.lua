@@ -334,7 +334,7 @@ local function visit(entry, from_relative, roots, state, order, scope, listfile)
                                                                       order = order, directory = directory_of(listfile) }
   elseif (command == "set" or command == "unset") and args[1] ~= nil then
     state.fetch.sets[#state.fetch.sets + 1] = { args = args, unset = command == "unset", where = where,
-                                                order = order, scope = scope }
+                                                order = order, scope = scope, directory = directory_of(listfile) }
   elseif TOUCHING_COMMANDS[command] then
     state.fetch.touches[#state.fetch.touches + 1] = { command = command, args = args, where = where, order = order }
   elseif command == "project" and args[1] ~= nil then
@@ -499,7 +499,7 @@ end
 --- `made_available` and `populated` as `{ names, where, order, scope, directory }` in trace order, the
 --- project's own `directory_calls` (`include_directories`, `add_compile_options`, `add_definitions` and the
 --- other commands of `DIRECTORY_COMMANDS`) as `{ command, args, where, order, directory }`, the project's own
---- `sets` (`set` and `unset`) as `{ args, unset, where, order, scope }` and `touches` (`option`, `list`,
+--- `sets` (`set` and `unset`) as `{ args, unset, where, order, scope, directory }` and `touches` (`option`, `list`,
 --- `string`, `cmake_dependent_option`) as `{ command, args, where, order }`, `reads` by fetched name the set
 --- of words its own calls spell, `writes` the build-relative files a fetched project wrote, each with its
 --- name, `nested_declared` the names a fetched project declared, each `{ by, order }`, and `parent_sets` by

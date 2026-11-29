@@ -467,12 +467,34 @@ end
 --- @implNote a call counts when it ran before the make-available in its directory or an ancestor: an ancestor's
 --- call that ran before it ran before the directory was added, and a directory's settings are not scoped by a
 --- function or a `block()`.
+local FALSE_WORDS = { [""] = true, ["0"] = true, OFF = true, NO = true, FALSE = true, N = true, IGNORE = true,
+                      NOTFOUND = true }
+
+--- The `set(CMAKE_INCLUDE_DIRECTORIES_BEFORE)` to a true value that runs before the make-available where it is
+--- inherited, else nil.
+local function includes_first_set(fetch, made_available)
+  for _, set in ipairs(fetch.sets) do
+    local value = string.upper(set.args[2] or "")
+    if set.args[1] == "CMAKE_INCLUDE_DIRECTORIES_BEFORE" and not set.unset and set.order < made_available.order
+       and is_within(made_available.directory, set.directory) and not FALSE_WORDS[value]
+       and string.match(value, "%-NOTFOUND$") == nil then
+      return set
+    end
+  end
+  return nil
+end
+
 --- @implNote an `add_definitions` word that is not a definition goes in front of every compile option, because CMake
 --- writes a directory's define flags right after `CMAKE_<LANG>_FLAGS` and ahead of its `COMPILE_OPTIONS`: measured
 --- with MSVC, `add_compile_options(/W3)`, `add_definitions(/GR- -DX=1)`, `add_compile_options(/Zc:wchar_t)` compile
 --- with `-MD /GR-`, then `/W3`, then `/Zc:wchar_t`.
 local function directory_settings_of(fetch, made_available, place)
   local settings = { includes = {}, defineFlags = {}, compileOptions = {}, defines = {}, linkOptions = {} }
+  local ordering = includes_first_set(fetch, made_available)
+  if ordering ~= nil then
+    return nil, string.format("inherits CMAKE_INCLUDE_DIRECTORIES_BEFORE from %s, which daukle/cmake does not carry",
+                              ordering.where), ordering.where
+  end
   for _, call in ipairs(fetch.directory_calls) do
     if call.order < made_available.order and is_within(made_available.directory, call.directory) then
       local why = add_directory_call(settings, call, place)
