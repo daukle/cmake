@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(chain LANGUAGES C)
+add_library(util STATIC util.c)
+add_library(core STATIC core.c)
+target_link_libraries(core PRIVATE util)
+add_executable(app main.c)
+target_link_libraries(app PRIVATE core)

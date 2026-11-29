@@ -29,11 +29,11 @@ local function visibility_groups(private, public, interface)
 end
 
 --- @implNote CMake creates a binary directory only for `add_subdirectory`, which the flattened build
---- has none of, so each directory a test runs in is created by the generated file itself.
-local function build_directories_of(tests)
-  local directories, seen = {}, {}
-  for _, test in ipairs(tests) do
-    local directory = type(test.workingDirectory) == "table" and test.workingDirectory.build or nil
+--- has none of, so each directory a test or a run target runs in is created by the generated file itself.
+local function build_directories_of(programs, seen)
+  local directories = {}
+  for _, program in ipairs(programs) do
+    local directory = type(program.workingDirectory) == "table" and program.workingDirectory.build or nil
     if directory ~= nil and not seen[directory] then
       seen[directory] = true
       directories[#directories + 1] = directory
@@ -161,6 +161,31 @@ local function render(spec)
   local function variable_for(index)
     if index == 1 then return "DAUKLE_SOURCES" end
     return "DAUKLE_SOURCES_" .. index
+  end
+
+  local function working_directory_words(directory)
+    if type(directory) == "table" then
+      return string.format('WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/%s"', directory.build)
+    end
+    return "WORKING_DIRECTORY " .. source_path(directory)
+  end
+
+  local function put_directories(programs, seen)
+    for _, directory in ipairs(build_directories_of(programs, seen)) do
+      put(string.format('file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/%s")', directory))
+    end
+  end
+
+  --- @implNote VERBATIM, so each argument reaches the program as one word on every generator.
+  local function put_run_target(run_target)
+    local words = { run_target.name, "COMMAND", string.format("$<TARGET_FILE:%s>", run_target.target) }
+    for _, argument in ipairs(run_target.args) do words[#words + 1] = argument_word(argument) end
+    words[#words + 1] = "DEPENDS " .. run_target.target
+    if run_target.workingDirectory ~= nil then
+      words[#words + 1] = working_directory_words(run_target.workingDirectory)
+    end
+    words[#words + 1] = "VERBATIM"
+    put(string.format("add_custom_target(%s)", table.concat(words, " ")))
   end
 
   local function put_test_properties(test)
@@ -361,26 +386,26 @@ local function render(spec)
     put_target(spec.targets[index], index)
   end
 
+  local created = {}
   if #spec.tests > 0 then
     put("")
     put("enable_testing()")
-    for _, directory in ipairs(build_directories_of(spec.tests)) do
-      put(string.format('file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/%s")', directory))
-    end
+    put_directories(spec.tests, created)
     for _, test in ipairs(spec.tests) do
       local words = { "NAME", test.name, "COMMAND", test.target }
       for _, argument in ipairs(test.args) do
         words[#words + 1] = argument_word(argument)
       end
-      if type(test.workingDirectory) == "table" then
-        words[#words + 1] = string.format('WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/%s"',
-                                          test.workingDirectory.build)
-      elseif test.workingDirectory ~= nil then
-        words[#words + 1] = "WORKING_DIRECTORY " .. source_path(test.workingDirectory)
-      end
+      if test.workingDirectory ~= nil then words[#words + 1] = working_directory_words(test.workingDirectory) end
       put(string.format("add_test(%s)", table.concat(words, " ")))
       put_test_properties(test)
     end
+  end
+
+  if #spec.runTargets > 0 then
+    put("")
+    put_directories(spec.runTargets, created)
+    for _, run_target in ipairs(spec.runTargets) do put_run_target(run_target) end
   end
 
   return table.concat(out, "\n") .. "\n"

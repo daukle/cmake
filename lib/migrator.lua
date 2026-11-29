@@ -5,6 +5,7 @@ local migrate_blockers = daukle.require("lib/migrate_blockers")
 local migrate_notes = daukle.require("lib/migrate_notes")
 local migrate_owned = daukle.require("lib/migrate_owned")
 local migrate_tests = daukle.require("lib/migrate_tests")
+local migrate_run_targets = daukle.require("lib/migrate_run_targets")
 
 local ROOT_FILE = "CMakeLists.txt"
 
@@ -58,8 +59,11 @@ local function run_with(provision)
                                                    migrate_read.CMAKE_VERSION, read.writes)
     migrate_read.write_plan(read, translated.config.writtenFiles)
     if #read.tests > 0 then translated.config.tests = migrate_tests.manifest_entries(read.tests) end
+    if #read.run_targets.carried > 0 then
+      translated.config.runTargets = migrate_run_targets.manifest_entries(read.run_targets.carried)
+    end
     local manifest = { toolchains = { [context.instance] = translated.config } }
-    local notes = migrate_notes.of(reply, root, translated)
+    local notes = append(migrate_notes.of(reply, root, translated), read.run_targets.notes)
     if is_at_root(context) then
       manifest.project, manifest.version = translated.project, translated.version
     else
@@ -68,7 +72,8 @@ local function run_with(provision)
     return {
       manifest = manifest,
       foreign = {},
-      blockers = append(migrate_blockers.of(reply, root, translated, read.writes), read.test_blockers),
+      blockers = append(migrate_blockers.of(reply, root, translated, read.writes, read.run_targets),
+                        read.test_blockers),
       notes = notes,
       owned = migrate_owned.paths(context, reply, root),
       proof = proof_of(context),

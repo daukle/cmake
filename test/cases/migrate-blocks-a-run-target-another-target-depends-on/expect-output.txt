@@ -1,0 +1,2 @@
+other: depends on run-app through add_dependencies, which daukle/cmake does not declare
+run-app: is a UTILITY target, which daukle/cmake does not declare, and it is depended on by other

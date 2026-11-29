@@ -46,7 +46,9 @@ local function other_key_of(value)
   return nil
 end
 
-local function checked_working_directory(value, at)
+--- A working directory: a project directory as a string, or `{ build = "..." }` for one in the build.
+--- @param root_advice why naming the build root itself is refused, and what to write instead
+local function checked_working_directory(value, at, root_advice)
   if value == nil then return nil end
   local key = at .. ".workingDirectory"
   if type(value) == "table" and type(value.build) == "string" and not values.is_build_table(value) then
@@ -54,8 +56,7 @@ local function checked_working_directory(value, at)
                         .. ' and it holds "%s"', key, tostring(other_key_of(value))), 0)
   end
   if values.is_build_table(value) then
-    return { build = values.checked_build_path(value.build, key, "directories", "directory",
-                                               ROOT_WORKING_DIRECTORY_ADVICE) }
+    return { build = values.checked_build_path(value.build, key, "directories", "directory", root_advice) }
   end
   if type(value) ~= "string" then
     error(string.format('%s must be a directory as a string or { build = "..." }, not a %s', key,
@@ -111,6 +112,7 @@ local function check_argument(argument, key)
   end
 end
 
+--- A program's arguments, each a string, `{ path = "..." }` or `{ build = "..." }`.
 local function checked_args(value, at)
   local key = at .. ".args"
   if value == nil then return {} end
@@ -182,7 +184,7 @@ local function tests_of(config, targets)
       name = checked_test_name(entry.name, at, seen),
       target = checked_test_target(entry.target, at, executables),
       args = checked_args(entry.args, at),
-      workingDirectory = checked_working_directory(entry.workingDirectory, at),
+      workingDirectory = checked_working_directory(entry.workingDirectory, at, ROOT_WORKING_DIRECTORY_ADVICE),
       labels = checked_labels(entry.labels, at),
       timeout = checked_timeout(entry.timeout, at),
       willFail = checked_will_fail(entry.willFail, at),
@@ -192,4 +194,5 @@ local function tests_of(config, targets)
   return out
 end
 
-return { tests_of = tests_of, TEST_TASK = TEST_TASK }
+return { tests_of = tests_of, checked_args = checked_args, checked_working_directory = checked_working_directory,
+         TEST_TASK = TEST_TASK }

@@ -202,12 +202,65 @@ local function is_one_group_per_language(target)
   return settings_of(groups[1]) == settings_of(groups[2]) and compiles_each_source_as_its_extension(target)
 end
 
-local function target_blockers(target, reply, root, translated_entry, writes, out)
+local function linked_names_of(target, reply)
+  local names = {}
+  for _, key in ipairs({ "linkLibraries", "interfaceLinkLibraries" }) do
+    for _, link in ipairs(target[key] or {}) do
+      if link.id ~= nil then names[#names + 1] = plan.name_of_id(link.id) end
+    end
+  end
+  for _, source in ipairs(target.sources or {}) do
+    names[#names + 1] = plan.object_library_of(source, reply)
+  end
+  return names
+end
+
+--- @implNote CMake orders a target after the whole static link closure, so `app -> core -> util` gives
+--- `app` a dependency on `util` while its own `linkLibraries` names only `core`, and an interface library
+--- passes its `interfaceLinkLibraries` on the same way.
+local function link_dependencies_of(target, reply)
+  local implied, pending = {}, linked_names_of(target, reply)
+  while #pending > 0 do
+    local name = table.remove(pending)
+    if not implied[name] then
+      implied[name] = true
+      local linked = reply.targets[name] or reply.abstract[name]
+      for _, next_name in ipairs(linked ~= nil and linked_names_of(linked, reply) or {}) do
+        pending[#pending + 1] = next_name
+      end
+    end
+  end
+  return implied
+end
+
+--- @implNote a dependency no link implies came from `add_dependencies`, which the translation drops.
+local function added_dependency_blockers(target, where, reply, out)
+  local implied = link_dependencies_of(target, reply)
+  for _, name in ipairs(plan.dependency_names(reply, target)) do
+    if not implied[name] then
+      out[#out + 1] = blocker(target.name, where, string.format("depends on %s through add_dependencies, which"
+                              .. " daukle/cmake does not declare", name), LOGIC_ROW)
+    end
+  end
+end
+
+local UTILITY_WHY = "is a UTILITY target, which daukle/cmake does not declare"
+
+--- What blocks a `UTILITY` target the migration does not carry as a run target, or nil when it does.
+local function utility_blocker(target, where, run_targets)
+  for _, carried in ipairs(run_targets.carried) do
+    if carried.name == target.name then return nil end
+  end
+  local refused = run_targets.refused[target.name]
+  if refused == nil then return blocker(target.name, where, UTILITY_WHY, LOGIC_ROW) end
+  return blocker(target.name, refused.where, UTILITY_WHY .. ", and it " .. refused.why, LOGIC_ROW)
+end
+
+local function target_blockers(target, reply, root, translated_entry, writes, run_targets, out)
   local where = where_of(target, reply, root)
   if plan.is_dashboard_target(target) then return end
   if target.type == "UTILITY" then
-    out[#out + 1] = blocker(target.name, where, "is a UTILITY target, which daukle/cmake does not declare",
-                            LOGIC_ROW)
+    out[#out + 1] = utility_blocker(target, where, run_targets)
     return
   end
   if not COMPILED[target.type] then return end
@@ -219,6 +272,7 @@ local function target_blockers(target, reply, root, translated_entry, writes, ou
   source_blockers(target, where, reply, root, writes, out)
   include_blockers(target, where, reply, root, writes, out)
   imported_link_blockers(target, where, reply, out)
+  added_dependency_blockers(target, where, reply, out)
   if #(target.compileGroups or {}) > 1 and not is_one_group_per_language(target) then
     out[#out + 1] = blocker(target.name, where, "compiles its sources with different settings, and a"
                             .. " daukle/cmake target has one set", REQUIREMENTS_ROW)
@@ -232,7 +286,8 @@ end
 --- Every construct of the read model a migration cannot carry, in core's blocker shape.
 --- @param translated what `migrate_translate.translate` returned
 --- @param writes what the read's configure wrote, from `migrate_read.read`
-local function of(reply, root, translated, writes)
+--- @param run_targets what `migrate_run_targets.of` carried and refused
+local function of(reply, root, translated, writes, run_targets)
   local entries = {}
   for _, entry in ipairs(translated.config.targets or {}) do entries[entry.name] = entry end
   local names = {}
@@ -241,7 +296,9 @@ local function of(reply, root, translated, writes)
   end
   table.sort(names)
   local out = {}
-  for _, name in ipairs(names) do target_blockers(reply.targets[name], reply, root, entries[name], writes, out) end
+  for _, name in ipairs(names) do
+    target_blockers(reply.targets[name], reply, root, entries[name], writes, run_targets, out)
+  end
   return out
 end
 

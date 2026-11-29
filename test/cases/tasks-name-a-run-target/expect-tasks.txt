@@ -1,0 +1,3 @@
+cmake:run-app
+cmake:smoke
+cmake:app

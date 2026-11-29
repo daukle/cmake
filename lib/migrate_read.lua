@@ -2,6 +2,7 @@ local file_api = daukle.require("lib/file_api")
 local plan = daukle.require("lib/plan")
 local migrate_tests = daukle.require("lib/migrate_tests")
 local trace = daukle.require("lib/trace")
+local migrate_run_targets = daukle.require("lib/migrate_run_targets")
 
 local READ_DIR = "migrate-read"
 local CMAKE_VERSION = "4.4"
@@ -104,7 +105,8 @@ end
 
 --- Configures the project's own CMake files once, with a file API query and a trace of what they wrote.
 --- @param provision function(context, version, program) -> tool handle of `cmake` or `ctest`
---- @return { reply, root, tests, test_blockers, writes }, or { configure_error } when the configure failed
+--- @return { reply, root, tests, test_blockers, writes, run_targets }, or { configure_error } when the configure
+--- failed; `run_targets` is what `migrate_run_targets.of` returned
 local function read(context, provision)
   local cmake = provision(context, CMAKE_VERSION, "cmake")
   local read_dir = read_dir_from_project(context)
@@ -125,7 +127,7 @@ local function read(context, provision)
   local listed = tests_of(cmake, provision(context, CMAKE_VERSION, "ctest"), READ_DIR, BUILD_TYPE)
   local tests, test_blockers = migrate_tests.of(listed, reply, root)
   return { reply = reply, root = root, tests = tests, test_blockers = test_blockers, writes = writes,
-           read_dir = read_dir_in_project }
+           run_targets = migrate_run_targets.of(writes.custom_targets, reply, root), read_dir = read_dir_in_project }
 end
 
 --- The plan's line for each file the translation carries, read back from what the configure wrote.
@@ -141,8 +143,8 @@ end
 --- Writes the old side of the proof's plan, once the translation has said which files it carries.
 local function write_plan(read, written_files)
   daukle.write{ path = READ_DIR .. "/" .. plan.FILE,
-                text = plan.text(read.reply, read.root, plan_lines(read.tests),
-                                 written_lines(read, written_files)) }
+                text = plan.text(read.reply, read.root, plan_lines(read.tests), written_lines(read, written_files),
+                                 migrate_run_targets.plan_lines(read.run_targets.carried)) }
 end
 
 return { read = read, write_plan = write_plan, tests_of = tests_of, plan_lines = plan_lines, READ_DIR = READ_DIR,
