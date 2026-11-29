@@ -137,14 +137,65 @@ local function reject_unknown_keys(config)
   end
 end
 
+local function languages_of(value)
+  if value == nil then return { "c" } end
+  if type(value) ~= "table" then
+    if LANGUAGES[value] == nil then
+      error('"language" must be "c" or "c++", not "' .. tostring(value) .. '"', 0)
+    end
+    return { value }
+  end
+  local listed = {}
+  for _, language in ipairs(values.string_list(value, "language", "languages", "language")) do
+    if LANGUAGES[language] == nil then
+      error(string.format('"language" lists "%s", and each language must be "c" or "c++"', language), 0)
+    end
+    if listed[language] then
+      error(string.format('"language" lists "%s" twice', language), 0)
+    end
+    listed[language] = true
+  end
+  if #value == 0 then
+    error('"language" is an empty list: write "c", "c++" or ["c", "c++"]', 0)
+  end
+  if #value == 1 then
+    error(string.format('"language" names one language: write it as language = "%s"', value[1]), 0)
+  end
+  local languages = {}
+  for _, language in ipairs(targets.LANGUAGE_ORDER) do
+    if listed[language] then languages[#languages + 1] = language end
+  end
+  return languages
+end
+
+local function cmake_languages_of(languages)
+  local out = {}
+  for index, language in ipairs(languages) do
+    out[index] = { language = language, cmake = LANGUAGES[language],
+                   standard_property = STANDARD_PROPERTY[language],
+                   extensions_property = EXTENSIONS_PROPERTY[language] }
+  end
+  return out
+end
+
+local function cmake_words_of(languages)
+  local words = {}
+  for index, language in ipairs(languages) do words[index] = LANGUAGES[language] end
+  return table.concat(words, " ")
+end
+
+local function compiles(languages, wanted)
+  for _, language in ipairs(languages) do
+    if language == wanted then return true end
+  end
+  return false
+end
+
 local function read(context)
   local config = config_of(context)
   reject_unknown_keys(config)
 
-  local language = config.language or "c"
-  if LANGUAGES[language] == nil then
-    error('"language" must be "c" or "c++", not "' .. tostring(language) .. '"', 0)
-  end
+  local languages = languages_of(config.language)
 
   local dependencies = dependencies_of(context)
   local found = find_packages.find_packages_of(config)
@@ -155,7 +206,7 @@ local function read(context)
   end
 
   local project_target = targets.target_of(context.project)
-  local project_targets = targets.targets_of(config, language, project_target, package_names)
+  local project_targets = targets.targets_of(config, languages, project_target, package_names)
 
   local build_type = config.buildType
   if build_type ~= nil then
@@ -185,8 +236,8 @@ local function read(context)
   -- own directory, so the binary runs only where that directory is. Refused
   -- until someone decides whether this plugin may link them statically, which
   -- changes what the user's artifact is.
-  if compiler ~= nil and language == "c++" then
-    error('"compiler" cannot be used with language "c++": the provisioned clang++ links its C++'
+  if compiler ~= nil and compiles(languages, "c++") then
+    error('"compiler" cannot be used with C++: the provisioned clang++ links its C++'
           .. ' runtime from inside daukle\'s cache, so the binary it produces does not start'
           .. ' anywhere else. Use language "c", or drop "compiler" and build with the'
           .. ' host\'s compiler', 0)
@@ -200,10 +251,8 @@ local function read(context)
   return {
     version = cmake_version,
     minimum_required = minimum_required_of(config.minimumRequired, cmake_version),
-    language = language,
-    cmake_language = LANGUAGES[language],
-    standard_property = STANDARD_PROPERTY[language],
-    extensions_property = EXTENSIONS_PROPERTY[language],
+    languages = cmake_languages_of(languages),
+    cmake_language = cmake_words_of(languages),
     project_name = project_target,
     -- core accepts only major.minor.patch, which is already what project(VERSION) takes
     project_version = context.version,

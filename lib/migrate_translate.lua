@@ -43,14 +43,18 @@ local function minimum_required_of(text)
   return floor
 end
 
+local MANIFEST_LANGUAGES = { C = "c", CXX = "c++" }
+
 local function language_of(reply)
-  local language = "c"
+  local used = {}
   for _, target in pairs(reply.targets) do
     for _, group in ipairs(target.compileGroups or {}) do
-      if group.language == "CXX" then language = "c++" end
+      if group.language ~= nil then used[group.language] = true end
     end
   end
-  return language
+  if used.C and used.CXX then return { "c", "c++" } end
+  if used.CXX then return "c++" end
+  return "c"
 end
 
 --- @implNote CMake puts the platform's `lib` in front of whatever `outputName` says, so a name
@@ -137,14 +141,21 @@ local function include_paths(group, reply, root, system)
   return paths
 end
 
+--- @implNote a target of several compile groups keeps them in the order of its sources, so its
+--- sources are ordered by group first: the generated build then lists the groups as the original does.
 local function sources_of(target, reply, root)
-  local sources = {}
+  local entries = {}
   for _, source in ipairs(target.sources or {}) do
-    if not source.isGenerated then
-      sources[#sources + 1] = plan.project_relative(source.path, reply.source_root, root)
-    end
+    local path = not source.isGenerated and plan.project_relative(source.path, reply.source_root, root) or nil
+    if path ~= nil then entries[#entries + 1] = { path = path, group = source.compileGroupIndex or -1 } end
   end
-  table.sort(sources)
+  local by_group = #(target.compileGroups or {}) > 1
+  table.sort(entries, function(left, right)
+    if by_group and left.group ~= right.group then return left.group < right.group end
+    return left.path < right.path
+  end)
+  local sources = {}
+  for index, entry in ipairs(entries) do sources[index] = entry.path end
   return sources
 end
 
@@ -219,12 +230,31 @@ local function links_of(target, reply, imported)
   return links, system
 end
 
-local function target_entry(target, reply, root, configuration, imported)
+local function standard_of(group)
+  return group.languageStandard ~= nil and group.languageStandard.standard or nil
+end
+
+local function per_language(groups, read)
+  local out, found = {}, false
+  for _, group in ipairs(groups) do
+    local language, value = MANIFEST_LANGUAGES[group.language], read(group)
+    if language ~= nil and value ~= nil then
+      out[language], found = value, true
+    end
+  end
+  if found then return out end
+  return nil
+end
+
+--- @param of_both_languages whether the project compiles C and C++, where a standard and an
+--- extensions switch are written per language
+local function target_entry(target, reply, root, configuration, imported, of_both_languages)
   local shape = KINDS[target.type]
-  local group = (target.compileGroups or {})[1] or {}
+  local groups = target.compileGroups or {}
+  local group = groups[1] or {}
   local links, system = links_of(target, reply, imported)
-  local standard = group.languageStandard ~= nil and group.languageStandard.standard or nil
-  return {
+  local function options_of(each) return nonempty(compile_options_of(each, target, reply, configuration)) end
+  local entry = {
     name = target.name,
     kind = shape.kind,
     libraryType = shape.libraryType,
@@ -232,13 +262,22 @@ local function target_entry(target, reply, root, configuration, imported)
     includes = nonempty(include_paths(group, reply, root, false)),
     systemIncludes = nonempty(include_paths(group, reply, root, true)),
     defines = nonempty(defines_of(group, reply, root)),
-    compileOptions = nonempty(compile_options_of(group, target, reply, configuration)),
-    standard = standard,
+    standard = standard_of(group),
     extensions = extensions_of(group),
     outputName = output_name_of(target),
     links = nonempty(links),
     systemLinks = nonempty(system),
   }
+  if #groups > 1 then
+    entry.languageCompileOptions = per_language(groups, options_of)
+  else
+    entry.compileOptions = options_of(group)
+  end
+  if of_both_languages then
+    local listed = #groups > 1 and groups or { group }
+    entry.standard, entry.extensions = per_language(listed, standard_of), per_language(listed, extensions_of)
+  end
+  return entry
 end
 
 local function find_packages_of(imported)
@@ -270,10 +309,12 @@ local function translate(reply, root, configuration, root_text, cmake_version)
   end
   table.sort(names)
   local imported, targets = {}, {}
+  local language = language_of(reply)
   for _, name in ipairs(names) do
-    targets[#targets + 1] = target_entry(reply.targets[name], reply, root, configuration, imported)
+    targets[#targets + 1] = target_entry(reply.targets[name], reply, root, configuration, imported,
+                                         type(language) == "table")
   end
-  local config = { version = cmake_version, language = language_of(reply),
+  local config = { version = cmake_version, language = language,
                    minimumRequired = minimum_required_of(root_text), targets = targets }
   for _, target in pairs(reply.targets) do
     if plan.is_dashboard_target(target) then config.dashboard = true end

@@ -171,7 +171,18 @@ local function scalar_version(value, key)
   return value
 end
 
+--- @implNote a Visual Studio generator turns a define, an undefine and an include directory into a
+--- setting of the whole target, so one of these written for one language reaches every language
+--- with the last language's evaluation, and a C-only define vanishes from the C sources.
+local function carries_a_language_wide_flag(option)
+  for flag in string.gmatch((string.gsub(option, "^SHELL:", "")), "%S+") do
+    if string.match(flag, "^[%-/][DUI]") ~= nil then return true end
+  end
+  return false
+end
+
 return {
+  carries_a_language_wide_flag = carries_a_language_wide_flag,
   escapes_cmake = escapes_cmake,
   string_list = string_list,
   cmake_text_list = cmake_text_list,

@@ -1,0 +1,26 @@
+schema = 1
+project = "example/app"
+version = "1.0.0"
+
+[modules]
+
+[plugins]
+cmake = "./plugins/cmake"
+
+[toolchains.cmake]
+version = "4.4"
+language = ["c", "c++"]
+
+  [[toolchains.cmake.targets]]
+  name = "mixed"
+  kind = "library"
+  sources = ["src/lib/*.c", "src/lib/*.cpp"]
+  compileOptions = ["/nologo"]
+  standard = { c = "11", "c++" = "17" }
+  extensions = { c = false }
+  languageCompileOptions = { c = ["/W4"], "c++" = ["/W3"] }
+
+  [[toolchains.cmake.targets]]
+  name = "app"
+  links = ["mixed"]
+  standard = { "c++" = "20" }
