@@ -286,7 +286,6 @@ end
 local FETCH_COMMANDS = { fetchcontent_declare = "declared", fetchcontent_makeavailable = "made_available",
                          fetchcontent_populate = "populated" }
 
---- The project's own commands that change a variable other than by `set` and `unset`.
 local TOUCHING_COMMANDS = { option = true, cmake_dependent_option = true, list = true, string = true }
 
 local function same_arguments(left, right)
@@ -317,7 +316,7 @@ local function record_fetch_command(state, kind, args, where, order, scope)
   state.fetch[kind][#state.fetch[kind] + 1] = { names = args, where = where, order = order, scope = scope }
 end
 
-local function visit(entry, from_relative, roots, state, order, scope)
+local function visit(entry, from_relative, roots, state, order, scope, listfile)
   local where = from_relative .. ":" .. string.format("%d", entry.line or 0)
   local args = entry.args or {}
   local command = string.lower(entry.cmd)
@@ -336,7 +335,8 @@ local function visit(entry, from_relative, roots, state, order, scope)
                        or text_references_of(call_text(entry, from_relative, roots.read_source, state.sources))
     record_write(state.files, args, evaluated or where, references, state.build)
   elseif command == "configure_file" then
-    record_configure(state.files, args, from_relative, where, state.project, state.build)
+    record_configure(state.files, args, below(listfile, state.project) or from_relative, where, state.project,
+                     state.build)
   elseif command == "add_custom_target" and args[1] ~= nil then
     local words = {}
     for index = 2, #args do words[#words + 1] = args[index] end
@@ -361,16 +361,18 @@ local function fetched_output_of(entry)
   return nil
 end
 
---- @implNote a relative output is taken to lie in the binary directory matching the file that ran it, as for
---- the project's own `configure_file`; both sides of the proof resolve it the same way.
-local function record_fetched_output(state, entry, name, relative_file)
+--- @implNote a relative output is taken to lie in the binary directory of the listfile the call ran under, an
+--- `include()`d file's being its includer's, as for the project's own `configure_file`; both sides of the
+--- proof resolve it the same way.
+local function record_fetched_output(state, entry, name, relative_listfile)
   local output, in_binary = fetched_output_of(entry)
   if output == nil then return end
   local full
   if is_absolute(output) then
     full = plan.normalised(output)
   elseif in_binary then
-    local _, _, rest = plan.fetched_place_of(relative_file)
+    local _, _, rest = plan.fetched_place_of(relative_listfile or "")
+    rest = rest or ""
     local directory = directory_of(rest)
     full = plan.normalised(state.build .. "/_deps/" .. name .. "-build/" .. (directory ~= "" and (directory .. "/") or "")
                            .. output)
@@ -381,7 +383,6 @@ local function record_fetched_output(state, entry, name, relative_file)
   if relative ~= nil then state.fetch.writes[relative] = name end
 end
 
---- Every name the raw text of one call spells, as `${NAME}` or as a bare word.
 local function record_words(words, text)
   for word in string.gmatch(text, "[%a_][%w_]*") do words[word] = true end
 end
@@ -390,7 +391,7 @@ end
 --- declares.
 --- @implNote matched on the line before it is parsed, because a fetched project such as abseil runs
 --- tens of thousands of traced lines and most are only read for their words, once per call.
-local function visit_fetched(line, file, name, roots, state, command, order)
+local function visit_fetched(line, file, name, roots, state, command, order, listfile)
   local first = tonumber(string.match(line, '"line":(%d+)') or "")
   local from_project = below(file, state.project)
   if first ~= nil and from_project ~= nil then
@@ -404,7 +405,11 @@ local function visit_fetched(line, file, name, roots, state, command, order)
     end
   end
   if command == "file" or command == "configure_file" then
-    record_fetched_output(state, daukle.json_parse(line), name, below(file, state.build))
+    record_fetched_output(state, daukle.json_parse(line), name, below(listfile, state.build))
+  elseif command == "set" and string.find(line, '"PARENT_SCOPE"', 1, true) ~= nil then
+    local variable = string.match(line, '"args":%["([^"]*)"')
+    state.fetch.parent_sets[name] = state.fetch.parent_sets[name] or {}
+    if variable ~= nil then state.fetch.parent_sets[name][variable] = true end
   elseif command == "fetchcontent_declare" then
     local declared = string.lower(string.match(line, '"args":%["([^"]*)"') or "")
     if declared ~= "" and state.fetch.nested_declared[declared] == nil then
@@ -423,38 +428,55 @@ local function fetched_file_of(file, build)
   return name, file
 end
 
---- The commands a line is parsed for.
---- @implNote a command name is case-insensitive and the trace keeps it as the file spells it, so each lines
---- name is matched and lowered before any line is parsed, which is what keeps a trace of several megabytes cheap.
+--- @implNote a command name is case-insensitive and the trace keeps it as the file spells it, so each line's
+--- command is matched and lowered before the line is parsed, which is what keeps a trace of several megabytes
+--- cheap.
 local TRACED = { file = true, configure_file = true, project = true, add_custom_target = true, set = true,
                  unset = true, option = true, cmake_dependent_option = true, list = true, string = true }
 
---- The variable scope one trace line ran in: its directory, and the call of a function it runs inside, if any.
+local function track_block(state, command, global, order)
+  if command == "block" then
+    state.blocks[#state.blocks + 1] = { global = global, id = order }
+  elseif command == "endblock" and #state.blocks > 0 and state.blocks[#state.blocks].global == global then
+    table.remove(state.blocks)
+  end
+end
+
+--- The variable scope one trace line ran in, and the listfile it ran under: the directory, the call of the
+--- innermost function it runs inside, and each `block()` open within that function or listfile.
 --- @implNote `global_frame` counts every frame across directories and `frame` restarts at a directory's own
---- listfile, so the listfile of a line sits `frame - 1` global frames below it; a function call is the one
---- frame kind that opens a variable scope, so a macro or an `include` keeps the scope of its caller.
+--- listfile, so the listfile of a line sits `frame - 1` global frames below it; a function call and a block
+--- open a variable scope, so a macro or an `include` keeps the scope of its caller.
 local function scope_of(state, line, command, file, order)
   local frame = tonumber(string.match(line, '"frame":(%d+)') or "")
   local global = tonumber(string.match(line, '"global_frame":(%d+)') or "")
-  if frame == nil or global == nil then return "" end
+  if frame == nil or global == nil then return "", plan.normalised(file) end
   state.calls[global] = { command = command, file = file, order = order }
   if command == "function" then
     local defined = string.match(line, '"args":%["([^"]*)"')
     if defined ~= nil then state.functions[string.lower(defined)] = true end
   end
-  local listfile = state.calls[global - frame + 1]
-  local scope = directory_of(plan.normalised(listfile ~= nil and listfile.file or file))
-  for depth = global - 1, global - frame + 1, -1 do
+  track_block(state, command, global, order)
+  local base = global - frame + 1
+  local listfile = plan.normalised(state.calls[base] ~= nil and state.calls[base].file or file)
+  local scope, floor = directory_of(listfile), base
+  for depth = global - 1, base, -1 do
     local call = state.calls[depth]
-    if call ~= nil and state.functions[call.command] then return scope .. "|" .. call.order end
+    if call ~= nil and state.functions[call.command] then
+      scope, floor = scope .. "|" .. call.order, depth + 1
+      break
+    end
   end
-  return scope
+  for _, open in ipairs(state.blocks) do
+    if open.global >= floor and open.global <= global then scope = scope .. "|block" .. open.id end
+  end
+  return scope, listfile
 end
 
 local function new_state(roots)
-  return { files = {}, projects = {}, sources = {}, custom_targets = {}, calls = {}, functions = {},
+  return { files = {}, projects = {}, sources = {}, custom_targets = {}, calls = {}, functions = {}, blocks = {},
            fetch = { declared = {}, made_available = {}, populated = {}, sets = {}, touches = {}, reads = {},
-                     writes = {}, nested_declared = {}, seen = {} },
+                     writes = {}, nested_declared = {}, parent_sets = {}, seen = {} },
            project = plan.normalised(roots.project), build = plan.normalised(roots.build) }
 end
 
@@ -467,7 +489,8 @@ end
 --- `sets` (`set` and `unset`) as `{ args, unset, where, order, scope }` and `touches` (`option`, `list`,
 --- `string`, `cmake_dependent_option`) as `{ command, args, where, order }`, `reads` by fetched name the set
 --- of words its own calls spell, `writes` the build-relative files a fetched project wrote, each with its
---- name, and `nested_declared` the names a fetched project declared, each `{ by, order }`.
+--- name, `nested_declared` the names a fetched project declared, each `{ by, order }`, and `parent_sets` by
+--- fetched name the variables its own calls set with `PARENT_SCOPE`.
 --- @param roots `{ project, build, read_dir, read_source }`: the absolute roots, the read's build
 --- directory relative to the project, and a reader of a file relative to the project
 local function scan(trace_text, roots)
@@ -477,14 +500,14 @@ local function scan(trace_text, roots)
     order = order + 1
     local command = string.lower(string.match(line, '"cmd":"([^"]*)"') or "")
     local file = string.match(line, '"file":"([^"]*)"') or ""
-    local scope = scope_of(state, line, command, file, order)
+    local scope, listfile = scope_of(state, line, command, file, order)
     local fetched_name, fetched_file = fetched_file_of(file, state.build)
     if fetched_name ~= nil then
-      visit_fetched(line, fetched_file, fetched_name, roots, state, command, order)
+      visit_fetched(line, fetched_file, fetched_name, roots, state, command, order, listfile)
     elseif TRACED[command] or FETCH_COMMANDS[command] then
       local entry = daukle.json_parse(line)
       local from_relative = counted_source(entry, state.project, state.build)
-      if from_relative ~= nil then visit(entry, from_relative, roots, state, order, scope) end
+      if from_relative ~= nil then visit(entry, from_relative, roots, state, order, scope, listfile) end
     end
   end
   local written, configured = {}, {}

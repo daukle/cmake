@@ -416,9 +416,10 @@ targets = ["absl::base", "absl::strings"]
   ABSL_ENABLE_INSTALL = { value = "ON", type = "BOOL" }
 ```
 
-Each entry renders, in the order the list gives, as its own `block()`: its `cacheVariables` as
-`set(<name> "<value>" CACHE <type> "" FORCE)`, its `variables` as `set(<name> "<value>")`, both sorted by
-name, one `FetchContent_Declare(<name> URL ... URL_HASH SHA256=...)` and its own
+Every entry's `FetchContent_Declare(<name> URL ... URL_HASH SHA256=...)` is written first, so a
+project a fetched one would fetch by the same name takes this declaration. Then each entry, in the order the
+list gives, renders as its own `block()`: its `cacheVariables` as `set(<name> "<value>" CACHE <type> "" FORCE)`,
+its `variables` as `set(<name> "<value>")`, both sorted by name, and its own
 `FetchContent_MakeAvailable(<name>)`. The block keeps a normal variable from every project target and every
 other entry; a cache variable set with `FORCE` outlives it, as it did in the original. The entries come
 after `dependencies` and before `findPackages`. `include(FetchContent)` is written once, shared with

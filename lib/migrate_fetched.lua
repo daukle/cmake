@@ -98,38 +98,75 @@ local function downloaded_by_the_read(directory, wanted)
   return nil
 end
 
---- @implNote the extracted archive is compared with what the read's own configure checked out, its `.git`
---- left out, so a submodule or an `export-ignore` path GitHub leaves out of the archive blocks by name.
+--- The checks that an archive's entries all land inside the directory it is extracted to.
+local ENTRY_CHECKS = [[
+execute_process(COMMAND "${CMAKE_COMMAND}" -E tar tf "${archive}" OUTPUT_VARIABLE names RESULT_VARIABLE code)
+execute_process(COMMAND "${CMAKE_COMMAND}" -E tar tvf "${archive}" OUTPUT_VARIABLE listing)
+if(NOT code EQUAL 0)
+  file(WRITE "${result}" "error is not an archive the migration can list")
+  return()
+endif()
+string(REPLACE "\n" ";" entries "${names}")
+foreach(entry IN LISTS entries)
+  if(entry MATCHES "^/" OR entry MATCHES "^[A-Za-z]:" OR entry MATCHES "(^|/)\\.\\.(/|$)")
+    file(WRITE "${result}" "error holds the entry ${entry}, which lands outside the directory it is extracted to")
+    return()
+  endif()
+endforeach()
+if("\n${listing}" MATCHES "\n[lh]")
+  file(WRITE "${result}" "error holds a link, which the migration does not extract")
+  return()
+endif()
+]]
+
+--- The comparison of the archive's files with the blobs the read's checkout committed, by path and blob id.
+local BLOB_COMPARISON = [[
+execute_process(COMMAND git -C "${checked_out}" ls-files -s OUTPUT_VARIABLE index RESULT_VARIABLE code)
+if(NOT code EQUAL 0)
+  file(WRITE "${result}" "error was not checked out where the migration can read its index")
+  return()
+endif()
+string(REGEX REPLACE "[0-7]+ ([0-9a-f]+) [0-9]+\t([^\n]*)\n" "\\2 \\1;" in_checkout "${index}")
+list(REMOVE_ITEM in_checkout "")
+list(SORT in_checkout)
+file(GLOB_RECURSE files RELATIVE "${extracted_root}" "${extracted_root}/*")
+list(SORT files)
+string(REPLACE ";" "\n" paths "${files}")
+file(WRITE "${extracted_root}.paths" "${paths}\n")
+execute_process(COMMAND git hash-object --no-filters --stdin-paths INPUT_FILE "${extracted_root}.paths"
+                WORKING_DIRECTORY "${extracted_root}" OUTPUT_VARIABLE ids OUTPUT_STRIP_TRAILING_WHITESPACE)
+string(REPLACE "\n" ";" ids "${ids}")
+set(in_archive "")
+foreach(file id IN ZIP_LISTS files ids)
+  list(APPEND in_archive "${file} ${id}")
+endforeach()
+list(SORT in_archive)
+if(NOT "${in_archive}" STREQUAL "${in_checkout}")
+  file(WRITE "${result}" "error holds other files than the commit the read checked out")
+  return()
+endif()
+]]
+
+--- @implNote compared by git blob id rather than bytes, because a checkout on Windows with git's default
+--- `core.autocrlf=true` writes CRLF where the archive, like the commit, holds LF; so a submodule or an
+--- `export-ignore` path GitHub leaves out of the archive blocks, and a line ending does not.
 local function comparison_lines(name, checked_out)
   local extracted = "${CMAKE_CURRENT_LIST_DIR}/" .. name .. ".extracted"
-  return {
+  local lines = { string.format('set(checked_out "%s")', checked_out) }
+  for line in string.gmatch(ENTRY_CHECKS, "[^\n]+") do lines[#lines + 1] = line end
+  for _, line in ipairs({
     string.format('file(REMOVE_RECURSE "%s")', extracted),
     string.format('file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "%s")', extracted),
     string.format('file(GLOB top LIST_DIRECTORIES true "%s/*")', extracted),
     "list(LENGTH top count)",
     'if(count EQUAL 1 AND IS_DIRECTORY "${top}")',
-    "  set(extracted_root \"${top}\")",
+    '  set(extracted_root "${top}")',
     "else()",
     string.format('  set(extracted_root "%s")', extracted),
     "endif()",
-    'file(GLOB_RECURSE in_archive RELATIVE "${extracted_root}" "${extracted_root}/*")',
-    string.format('file(GLOB_RECURSE in_checkout RELATIVE "%s" "%s/*")', checked_out, checked_out),
-    'list(FILTER in_checkout EXCLUDE REGEX "^\\\\.git(/|$)")',
-    "list(SORT in_archive)",
-    "list(SORT in_checkout)",
-    'if(NOT "${in_archive}" STREQUAL "${in_checkout}")',
-    '  file(WRITE "${result}" "error holds other files than the git checkout the read used")',
-    "  return()",
-    "endif()",
-    "foreach(file IN LISTS in_archive)",
-    '  file(SHA256 "${extracted_root}/${file}" left)',
-    string.format('  file(SHA256 "%s/${file}" right)', checked_out),
-    '  if(NOT left STREQUAL right)',
-    '    file(WRITE "${result}" "error holds a ${file} other than the git checkout the read used")',
-    "    return()",
-    "  endif()",
-    "endforeach()",
-  }
+  }) do lines[#lines + 1] = line end
+  for line in string.gmatch(BLOB_COMPARISON, "[^\n]+") do lines[#lines + 1] = line end
+  return lines
 end
 
 --- The script that hashes one archive, downloading it first when the read left none, and writes `ok <digest>`
@@ -137,6 +174,7 @@ end
 --- @param how `{ name, local_file, download, expected, checked_out }`
 local function digest_script(how)
   local lines = {
+    "cmake_policy(VERSION 3.20)",
     string.format('set(result "${CMAKE_CURRENT_LIST_DIR}/%s.result")', how.name),
     'file(REMOVE "${result}")',
   }
@@ -177,7 +215,9 @@ local function pinned_digest(source, key, place)
   if plan.is_absolute(source.url) then
     how.local_file = source.url
   else
-    how.local_file = downloaded_by_the_read(place.read_dir .. "/_deps/" .. key .. "-subbuild", base_name_of(source.url))
+    local deps = place.read_dir .. "/_deps/" .. key
+    how.local_file = downloaded_by_the_read(deps .. "-subbuild", base_name_of(source.url))
+                     or downloaded_by_the_read(deps .. "-tmp", base_name_of(source.url))
     how.download = source.url
     if source.from_git then
       how.local_file = nil
@@ -252,23 +292,38 @@ local function argument_at(args, position)
   return args[position]
 end
 
---- The variable a command other than `set` writes.
-local function touched_name(touch)
+local function list_writes(args)
+  if args[1] == "POP_BACK" or args[1] == "POP_FRONT" then
+    local names = {}
+    for index = 2, #args do names[#names + 1] = args[index] end
+    return names
+  end
+  if args[1] == "TRANSFORM" then
+    for index = 3, #args - 1 do
+      if args[index] == "OUTPUT_VARIABLE" then return { args[index + 1] } end
+    end
+    return { args[2] }
+  end
+  return { LIST_CHANGES[args[1] or ""] and args[2] or args[#args] }
+end
+
+local function touched_names(touch)
   local args = touch.args
-  if touch.command == "option" or touch.command == "cmake_dependent_option" then return args[1] end
-  if touch.command == "list" then return LIST_CHANGES[args[1] or ""] and args[2] or args[#args] end
-  if args[1] == "REGEX" then return args[2] == "REPLACE" and args[5] or args[4] end
+  if touch.command == "option" or touch.command == "cmake_dependent_option" then return { args[1] } end
+  if touch.command == "list" then return list_writes(args) end
+  if args[1] == "REGEX" then return { args[2] == "REPLACE" and args[5] or args[4] } end
   local position = STRING_OUTPUTS[args[1] or ""]
-  return position ~= nil and argument_at(args, position) or nil
+  return { position ~= nil and argument_at(args, position) or nil }
 end
 
 --- Why the project changes a variable the fetched project reads other than by `set`, before the call, or nil.
 local function touched_why(fetch, made_available, reads)
   for _, touch in ipairs(fetch.touches) do
-    local name = touch.order < made_available.order and touched_name(touch) or nil
-    if name ~= nil and reads[name] then
-      return string.format("is read with %s, which %s changes with %s(), and the migration carries only"
-                           .. " set()", name, touch.where, touch.command), touch.where
+    for _, name in ipairs(touch.order < made_available.order and touched_names(touch) or {}) do
+      if reads[name] then
+        return string.format("is read with %s, which %s changes with %s(), and the migration carries only"
+                             .. " set()", name, touch.where, touch.command), touch.where
+      end
     end
   end
   return nil
@@ -308,8 +363,9 @@ local function declaration_why(fetch, key, declared)
 end
 
 local function local_source_why(url, place)
-  if not plan.is_absolute(url) then return nil end
-  if plan.project_relative(url, place.project, place.project) ~= nil then
+  local path = string.gsub(string.gsub(url, "^file://", ""), "^/(%a:)", "%1")
+  if not plan.is_absolute(path) then return nil end
+  if plan.project_relative(path, place.project, place.project) ~= nil then
     return string.format('reads "%s" from inside the project, which a generated file may not name', url)
   end
   return nil
@@ -354,10 +410,27 @@ local function value_in(entry, name)
   return nil
 end
 
+--- The normal variables an earlier fetch left for what came after it in the original, which its block now hides.
+local function left_behind(fetch, earlier)
+  local names = {}
+  for name in pairs(fetch.parent_sets[earlier.key] or {}) do names[#names + 1] = name end
+  for _, prefix in ipairs({ earlier.entry.name, earlier.key }) do
+    for _, suffix in ipairs({ "_SOURCE_DIR", "_BINARY_DIR", "_POPULATED" }) do names[#names + 1] = prefix .. suffix end
+  end
+  return names
+end
+
 --- Why a later fetch would read another value than the original gave it, or nil.
 --- @implNote a cache variable an earlier entry sets with `FORCE` outlives that entry's block, so a later entry
---- reading the name sees it unless it carries the same name itself.
-local function disagreement_why(earlier, later)
+--- reading the name sees it unless it carries the same name itself; a normal variable the earlier fetch set
+--- for its caller, with `PARENT_SCOPE` or as FetchContent's `<name>_SOURCE_DIR`, stays inside its block.
+local function disagreement_why(fetch, earlier, later)
+  for _, name in ipairs(left_behind(fetch, earlier)) do
+    if later.reads[name] then
+      return string.format("reads %s, which the fetch of %s sets for what follows it, and its block in the"
+                           .. " generated build keeps it there", name, earlier.entry.name)
+    end
+  end
   for name, variable in pairs(earlier.entry.cacheVariables or {}) do
     if later.reads[name] and value_in(later.entry, name) ~= variable.value then
       return string.format("reads %s, which the fetch of %s caches as \"%s\" before it, while the original gave it"
@@ -378,10 +451,10 @@ local function fetchcontent_blockers(fetch, out)
   end
 end
 
-local function refuse_disagreements(out, ordered)
+local function refuse_disagreements(fetch, out, ordered)
   for later_index, later in ipairs(ordered) do
     for earlier_index = 1, later_index - 1 do
-      local why = disagreement_why(ordered[earlier_index], later)
+      local why = disagreement_why(fetch, ordered[earlier_index], later)
       if why ~= nil and out.carried[later.key] ~= nil then
         out.carried[later.key] = nil
         out.refused[later.key] = { where = later.where, why = why }
@@ -416,7 +489,7 @@ local function of(fetch, place)
       end
     end
   end
-  refuse_disagreements(out, ordered)
+  refuse_disagreements(fetch, out, ordered)
   for _, populated in ipairs(fetch.populated) do
     out.blockers[#out.blockers + 1] = { construct = "FetchContent_Populate(" .. table.concat(populated.names, " ") .. ")",
                                         where = populated.where, why = "populates a project by hand, which"

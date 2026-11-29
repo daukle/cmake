@@ -224,11 +224,16 @@ local function render(spec)
     put("")
   end
 
-  --- @implNote each entry in its own `block()`, so its normal variables reach no project target and no other
-  --- entry; a `FORCE`d cache variable outlives the block, as it outlived the original's call. Every entry is
-  --- made available before any `find_package`, which a project that found a package first does not match:
-  --- a difference that makes reaches the proof through the targets it changes.
+  --- @implNote every declaration comes first, because FetchContent keeps the first declaration of a name and a
+  --- fetched project may declare one the manifest pins; then each entry's variables and its make-available in
+  --- its own `block()`, so a normal variable reaches no project target and no other entry, while a `FORCE`d
+  --- cache variable outlives the block as it outlived the original's call. Every entry is made available before
+  --- any `find_package`, which a project that found a package first does not match: a difference that makes
+  --- reaches the proof through the targets it changes.
   local function put_fetched()
+    for _, entry in ipairs(spec.fetched) do
+      put(string.format('FetchContent_Declare(%s URL "%s" URL_HASH "SHA256=%s")', entry.name, entry.url, entry.sha256))
+    end
     for _, entry in ipairs(spec.fetched) do
       put("block()")
       for _, variable in ipairs(entry.cacheVariables) do
@@ -237,8 +242,6 @@ local function render(spec)
       for _, variable in ipairs(entry.variables) do
         put(string.format('  set(%s "%s")', variable.name, variable.value))
       end
-      put(string.format('  FetchContent_Declare(%s URL "%s" URL_HASH "SHA256=%s")', entry.name, entry.url,
-                        entry.sha256))
       put(string.format("  FetchContent_MakeAvailable(%s)", entry.name))
       put("endblock()")
     end
