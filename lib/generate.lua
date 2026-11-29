@@ -1,3 +1,5 @@
+local values = daukle.require("lib/values")
+
 local RUNTIME_DIRECTORY = "bin"
 
 local NAME_LIST_PROPERTIES = {
@@ -208,6 +210,7 @@ local function render(spec)
   end
 
   local function include_word(include)
+    if type(include) == "table" and values.names_the_build_root(include.build) then return '"${CMAKE_BINARY_DIR}"' end
     if type(include) == "table" then return string.format('"${CMAKE_BINARY_DIR}/%s"', include.build) end
     return source_path(include)
   end
@@ -219,6 +222,29 @@ local function render(spec)
     end
     for _, file in ipairs(spec.writtenFiles) do put(written_file_line(file)) end
     put("")
+  end
+
+  --- @implNote every declaration comes first, because FetchContent keeps the first declaration of a name and a
+  --- fetched project may declare one the manifest pins; then each entry's variables and its make-available in
+  --- its own `block()`, so a normal variable reaches no project target and no other entry, while a `FORCE`d
+  --- cache variable outlives the block as it outlived the original's call. Every entry is made available before
+  --- any `find_package`, which a project that found a package first does not match: a difference that makes
+  --- reaches the proof through the targets it changes.
+  local function put_fetched()
+    for _, entry in ipairs(spec.fetched) do
+      put(string.format('FetchContent_Declare(%s URL "%s" URL_HASH "SHA256=%s")', entry.name, entry.url, entry.sha256))
+    end
+    for _, entry in ipairs(spec.fetched) do
+      put("block()")
+      for _, variable in ipairs(entry.cacheVariables) do
+        put(string.format('  set(%s "%s" CACHE %s "" FORCE)', variable.name, variable.value, variable.type))
+      end
+      for _, variable in ipairs(entry.variables) do
+        put(string.format('  set(%s "%s")', variable.name, variable.value))
+      end
+      put(string.format("  FetchContent_MakeAvailable(%s)", entry.name))
+      put("endblock()")
+    end
   end
 
   local function put_include_groups(target_name, system, groups)
@@ -357,7 +383,7 @@ local function render(spec)
     put("")
   end
 
-  if #spec.dependencies > 0 then
+  if #spec.dependencies > 0 or #spec.fetched > 0 then
     put("include(FetchContent)")
     for index = 1, #spec.dependencies do
       local entry = spec.dependencies[index]
@@ -365,6 +391,7 @@ local function render(spec)
                         entry.package, entry.url, entry.sha256))
       put(string.format("FetchContent_MakeAvailable(%s)", entry.package))
     end
+    if #spec.fetched > 0 then put_fetched() end
     put("")
   end
 

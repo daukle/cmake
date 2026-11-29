@@ -19,6 +19,16 @@ local function escapes_cmake(value)
       or string.find(value, "\r", 1, true) ~= nil
 end
 
+--- Whether a value cannot stand inside one quoted CMake argument as written.
+--- @implNote narrower than escapes_cmake, for a variable's value: inside quotes ";" is a list separator and
+--- ")" plain text, and a generator expression such as protobuf's `MultiThreaded$<$<CONFIG:Debug>:Debug>` starts
+--- no variable reference, so only a quote, a backslash, a newline and `${`, `$ENV{` or `$CACHE{` are refused.
+local function escapes_a_quoted_argument(value)
+  return string.find(value, '"', 1, true) ~= nil or string.find(value, "\\", 1, true) ~= nil
+      or string.find(value, "\n", 1, true) ~= nil or string.find(value, "\r", 1, true) ~= nil
+      or string.find(value, "%$[%w_]*{") ~= nil
+end
+
 local function reject_escapes(value, key)
   if escapes_cmake(value) then
     error(string.format('"%s" may not carry a CMake metacharacter, and "%s" does:'
@@ -115,8 +125,7 @@ local function include_list(value, key)
   end
   for _, include in ipairs(value) do
     if is_build_table(include) then
-      checked_build_path(include.build, key, "directories", "directory",
-                         "the whole build, which a target does not include: name a directory in it")
+      path_list({ include.build }, key, "directories", "directory", "the build directory")
     elseif type(include) == "table" then
       error(string.format('"%s" holds a table, and an include table is { build = "..." } and nothing else',
                           key), 0)
@@ -239,10 +248,12 @@ end
 return {
   carries_a_language_wide_flag = carries_a_language_wide_flag,
   escapes_cmake = escapes_cmake,
+  escapes_a_quoted_argument = escapes_a_quoted_argument,
   string_list = string_list,
   cmake_text_list = cmake_text_list,
   path_list = path_list,
   checked_build_path = checked_build_path,
+  names_the_build_root = names_the_build_root,
   is_build_table = is_build_table,
   count_of = count_of,
   include_list = include_list,
