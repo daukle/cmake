@@ -346,7 +346,7 @@ end
 --- What blocks a build directory a fetched entry's `directory` includes, as a target's include of it would block.
 local function directory_include_blockers(fetched, writes, out)
   for _, key in ipairs(fetched.order) do
-    local entry = fetched.carried[key]
+    local entry = fetched.carried[key] or {}
     for _, include in ipairs(entry.directory ~= nil and entry.directory.includes or {}) do
       if type(include) == "table" and not is_a_carried_fetch_directory(include.build, writes) then
         local where = fetched.include_wheres[key][include.build]
