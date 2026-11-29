@@ -358,14 +358,12 @@ local function manifest_variables(by_name)
   return { variables = next(normal) ~= nil and normal or nil, cacheVariables = next(cache) ~= nil and cache or nil }
 end
 
---- The directory commands whose effect a fetched entry's `directory` cannot hold.
 local REFUSED_DIRECTORY_COMMANDS = { remove_definitions = true, link_libraries = true, link_directories = true }
 
 --- @implNote only a first word orders the call's includes, while `SYSTEM` anywhere makes every include after it a
 --- system one.
 local ORDER_KEYWORDS = { BEFORE = true, AFTER = true }
 
---- The setting each word of a directory command lands in, by command.
 local SETTING_OF_COMMAND = {
   add_compile_options = "compileOptions", add_link_options = "linkOptions", add_compile_definitions = "defines",
 }
@@ -398,7 +396,6 @@ local function definition_of_flag(word)
   return define
 end
 
---- The setting a word of a directory command other than `include_directories` lands in, and its value.
 local function setting_of(command, word)
   if command == "add_definitions" then
     local define = definition_of_flag(word)
@@ -435,7 +432,6 @@ local function include_of(path, call, place)
   return include
 end
 
---- Adds one directory command's settings, or returns why they cannot be carried.
 local function add_directory_call(settings, call, place)
   if REFUSED_DIRECTORY_COMMANDS[call.command] then
     return string.format("inherits %s() from %s, which daukle/cmake does not carry", call.command, call.where)
@@ -474,8 +470,6 @@ end
 --- @implNote a call counts when it ran before the make-available in its directory or an ancestor: an ancestor's
 --- call that ran before it ran before the directory was added, and a directory's settings are not scoped by a
 --- function or a `block()`.
---- The `set(CMAKE_INCLUDE_DIRECTORIES_BEFORE)` to a true value that runs before the make-available where it is
---- inherited, else nil.
 local function includes_first_set(fetch, made_available)
   for _, set in ipairs(fetch.sets) do
     if set.args[1] == "CMAKE_INCLUDE_DIRECTORIES_BEFORE" and not set.unset and set.order < made_available.order

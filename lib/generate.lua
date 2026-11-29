@@ -1,14 +1,7 @@
 local values = daukle.require("lib/values")
+local fetched = daukle.require("lib/fetched")
 
 local RUNTIME_DIRECTORY = "bin"
-
---- The directory settings of a fetched entry, in the order they render, with the command and the property.
-local DIRECTORY_SETTINGS = {
-  { key = "includes", command = "include_directories", property = "INCLUDE_DIRECTORIES" },
-  { key = "compileOptions", command = "add_compile_options", property = "COMPILE_OPTIONS" },
-  { key = "defines", command = "add_compile_definitions", property = "COMPILE_DEFINITIONS" },
-  { key = "linkOptions", command = "add_link_options", property = "LINK_OPTIONS" },
-}
 
 local NAME_LIST_PROPERTIES = {
   { key = "depends", property = "DEPENDS" },
@@ -246,10 +239,9 @@ local function render(spec)
     return string.format('"%s"', item)
   end
 
-  --- The directory settings a fetched entry gives, each with the property it lands in and its words.
   local function directory_settings_of(entry)
     local settings = {}
-    for _, setting in ipairs(DIRECTORY_SETTINGS) do
+    for _, setting in ipairs(fetched.DIRECTORY_SETTINGS) do
       local items = entry.directory ~= nil and entry.directory[setting.key] or {}
       if #items > 0 then
         local words = {}
@@ -263,19 +255,18 @@ local function render(spec)
   end
 
   --- @implNote a `block()` scopes variables and not directory properties, so each property a setting adds to is
-  --- read before and set back after the make-available: the subdirectory took its copy when it was added, and a
-  --- project target declared later must not inherit what only the fetched project did in the original.
+  --- cleared after the make-available: the subdirectory took its copy when it was added, and a project target
+  --- declared later must not inherit what only the fetched project did in the original. Clearing rather than
+  --- restoring holds because nothing the generated file writes before the fetches sets a directory property, and
+  --- every earlier entry cleared what it added.
   local function put_directory_make_available(entry)
     local settings = directory_settings_of(entry)
-    for _, setting in ipairs(settings) do
-      put(string.format("  get_directory_property(DAUKLE_%s %s)", setting.property, setting.property))
-    end
     for _, setting in ipairs(settings) do
       put(string.format("  %s(%s)", setting.command, table.concat(setting.words, " ")))
     end
     put(string.format("  FetchContent_MakeAvailable(%s)", entry.name))
     for _, setting in ipairs(settings) do
-      put(string.format('  set_directory_properties(PROPERTIES %s "${DAUKLE_%s}")', setting.property, setting.property))
+      put(string.format('  set_directory_properties(PROPERTIES %s "")', setting.property))
     end
   end
 

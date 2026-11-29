@@ -288,7 +288,6 @@ local FETCH_COMMANDS = { fetchcontent_declare = "declared", fetchcontent_makeava
 
 local TOUCHING_COMMANDS = { option = true, cmake_dependent_option = true, list = true, string = true }
 
---- The commands that change a directory's settings, which a directory added after them inherits.
 local DIRECTORY_COMMANDS = {
   include_directories = true, add_compile_options = true, add_definitions = true, add_compile_definitions = true,
   add_link_options = true, remove_definitions = true, link_libraries = true, link_directories = true,

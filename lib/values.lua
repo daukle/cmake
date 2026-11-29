@@ -250,7 +250,6 @@ local VISIBILITY_PRESETS = { default = true, hidden = true, protected = true, in
 local FALSE_WORDS = { [""] = true, ["0"] = true, OFF = true, NO = true, FALSE = true, N = true, IGNORE = true,
                       NOTFOUND = true }
 
---- Whether `if(<word>)` reads a value as false.
 local function is_cmake_false(word)
   local upper = string.upper(word)
   return FALSE_WORDS[upper] == true or string.match(upper, "%-NOTFOUND$") ~= nil

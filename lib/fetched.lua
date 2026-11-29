@@ -4,12 +4,14 @@ local ENTRY_KEYS = {
   name = true, url = true, sha256 = true, targets = true, variables = true, cacheVariables = true, directory = true,
 }
 
---- The directory-scoped settings a fetched project inherits, in the order they render, each with its reader.
+local function option_list(value, at) return values.cmake_text_list(value, at, "options", "option") end
+
+--- The keys of a fetched entry's `directory`, in the order they render.
 local DIRECTORY_SETTINGS = {
-  { key = "includes", read = values.include_list },
-  { key = "compileOptions", read = function(value, at) return values.cmake_text_list(value, at, "options", "option") end },
-  { key = "defines", read = values.define_list },
-  { key = "linkOptions", read = function(value, at) return values.cmake_text_list(value, at, "options", "option") end },
+  { key = "includes", read = values.include_list, command = "include_directories", property = "INCLUDE_DIRECTORIES" },
+  { key = "compileOptions", read = option_list, command = "add_compile_options", property = "COMPILE_OPTIONS" },
+  { key = "defines", read = values.define_list, command = "add_compile_definitions", property = "COMPILE_DEFINITIONS" },
+  { key = "linkOptions", read = option_list, command = "add_link_options", property = "LINK_OPTIONS" },
 }
 local CACHE_VARIABLE_KEYS = { value = true, type = true }
 local CACHE_TYPES = { BOOL = true, STRING = true, PATH = true, FILEPATH = true }
@@ -212,4 +214,4 @@ local function target_names_of(fetched)
   return names
 end
 
-return { fetched_of = fetched_of, target_names_of = target_names_of }
+return { fetched_of = fetched_of, target_names_of = target_names_of, DIRECTORY_SETTINGS = DIRECTORY_SETTINGS }
