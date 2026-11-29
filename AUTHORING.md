@@ -26,17 +26,17 @@ version = "4.4"
 | key | default | what it does |
 | --- | --- | --- |
 | `version` | required | which pinned CMake to provision. **`"4.4"` or `"3.31"`**; see below for why there are two |
-| `language` | `"c"` | `"c"` or `"c++"` |
+| `language` | `"c"` | `"c"`, `"c++"`, or `["c", "c++"]` for a project that compiles both; see below |
 | `minimumRequired` | `"3.20"` | the project's own `cmake_minimum_required`, a version or a range such as `"3.10...3.21"`, which decides the policies CMake builds under; below 3.5 is refused on CMake 4 |
 | `kind` | `"executable"` | `"executable"` or `"library"` |
-| `sources` | per language | globs, relative to the project, resolved with `CONFIGURE_DEPENDS`. `c` defaults to `["src/*.c"]`, `c++` to `["src/*.cpp", "src/*.cc", "src/*.cxx"]` |
+| `sources` | per language | globs, relative to the project, resolved with `CONFIGURE_DEPENDS`. `c` defaults to `["src/*.c"]`, `c++` to `["src/*.cpp", "src/*.cc", "src/*.cxx"]`, both to all four |
 | `includes` | none | directories added as `PRIVATE` include paths |
 | `defines` | none | compile definitions |
-| `standard` | none | the language standard, e.g. `17` |
+| `standard` | none | the language standard, e.g. `17`; per language in a project of both |
 | `systemIncludes` | none | directories added as `PRIVATE` `SYSTEM` include paths, whose headers raise no warnings |
 | `compileOptions`, `linkOptions` | none | flags for the compiler and the linker, passed as written |
 | `features` | none | CMake compile features, e.g. `["c_std_11"]` |
-| `extensions` | CMake's | `true` or `false`, the compiler's language extensions |
+| `extensions` | CMake's | `true` or `false`, the compiler's language extensions; per language in a project of both |
 | `outputName` | the target's name | the file name CMake writes, which `cmake:run` starts |
 | `libraryType` | none | on a library, `"static"`, `"shared"`, `"module"` or `"object"`; `"interface"` only under `targets` |
 | `buildType` | `"Debug"` | the CMake build type |
@@ -72,9 +72,9 @@ version = "4.4"
   links   = ["greet"]
 ```
 
-A target owns `name`, `kind`, `sources`, `standard`, `extensions`, `outputName`, `systemLinks`
-and the usage requirements `includes`, `systemIncludes`, `defines`, `links`, `compileOptions`,
-`linkOptions` and `features`, and a library also `libraryType` and the `public*` and `interface*`
+A target owns `name`, `kind`, `sources`, `standard`, `extensions`, `outputName`, `systemLinks`,
+`languageCompileOptions` and the usage requirements `includes`, `systemIncludes`, `defines`, `links`,
+`compileOptions`, `linkOptions` and `features`, and a library also `libraryType` and the `public*` and `interface*`
 form of each usage requirement; everything else stays project wide.
 **A project-wide `sources` beside `targets` is refused** rather than silently applying to none of them.
 
@@ -162,6 +162,35 @@ the overlay when no primary exists, so `daukle.manifest` names a Lua file, and `
 refuses to run an executable format. Nothing a chunk can reach sees a Lua-declared config, so the
 alternative to this boundary is not more tasks but a crash: **parsing it unguarded was fatal on
 every command**, which is how `1.4.0` shipped and what `1.4.1` fixes.
+
+### C and C++ in one project
+
+`language = ["c", "c++"]` renders `project(... LANGUAGES C CXX)`, and a target may then hold sources
+of both. A one-item list is refused: write the string. In such a project `standard` and `extensions`
+are tables keyed by language, either key optional, and a single value is refused, because it would
+not say which language it means:
+
+```toml
+[toolchains.cmake]
+version = "4.4"
+language = ["c", "c++"]
+
+  [[toolchains.cmake.targets]]
+  name = "core"
+  kind = "library"
+  sources = ["src/*.c", "src/*.cpp"]
+  standard = { c = "11", "c++" = "17" }
+  extensions = { c = false }
+  languageCompileOptions = { c = ["-Wshadow"], "c++" = ["-Wextra-semi"] }
+```
+
+**`languageCompileOptions` are a target's private compile options per language**, each rendered as
+`"$<$<COMPILE_LANGUAGE:C>:<option>>"` (`CXX` for `"c++"`), C's first, after its `compileOptions`. An
+option may not carry `>`, which would end that expression. The key exists only in a project of both
+languages; a one-language project writes `compileOptions`. **A define, undefine or include
+(`-D`, `/D`, `-U`, `/U`, `-I`, `/I`) is refused there**, and declared in `defines` or `includes`
+instead: the Visual Studio generator turns one into a setting of the whole target, so a C-only define
+would reach no C source. The migrator blocks a project whose per-language flags hold one.
 
 ### Two CMake lines, and they are a behaviour boundary rather than old and new
 
@@ -254,8 +283,8 @@ a build program the host does not have. So:
   Studio generator **ignores `CMAKE_C_COMPILER` entirely**: pointing it at a compiler that does not
   exist still configures, builds and runs, with MSVC and no warning. That measurement is the reason
   this key exists in this shape.
-- **`language = "c++"` alongside `compiler` is refused.** The provisioned `clang++` links `libc++`
-  and `libunwind` out of the toolchain's own directory inside daukle's cache, so the binary it
+- **`language = "c++"`, or a list holding it, alongside `compiler` is refused.** The provisioned
+  `clang++` links `libc++` and `libunwind` out of the toolchain's own directory inside daukle's cache, so the binary it
   produces does not start anywhere else. `-static` fixes it and changes what your artifact is,
   which is your decision and not this plugin's to take quietly.
 
