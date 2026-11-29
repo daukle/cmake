@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(evaluated LANGUAGES C)
+set(code [=[file(WRITE "${CMAKE_BINARY_DIR}/include/info.h" "#define INFO_DIR \"${CMAKE_BINARY_DIR}/data\"\n")]=])
+cmake_language(EVAL CODE "${code}")
+add_executable(app main.c)
+target_include_directories(app PRIVATE ${CMAKE_BINARY_DIR}/include)

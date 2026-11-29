@@ -100,16 +100,31 @@ local function plan_line(path, parts)
   return "written " .. path .. " " .. table.concat(words)
 end
 
+--- Whether a needle starts a name in the text: at its start, or after a character no name holds.
+--- @implNote a part right after a root continues that root's path, so its own start is not one;
+--- otherwise a short root such as `/src` would be found in the `/src` that follows a project root.
+local function holds_at_a_name_start(text, needle, follows_a_root)
+  local from = 1
+  while true do
+    local at = string.find(text, needle, from, true)
+    if at == nil then return false end
+    if at == 1 and not follows_a_root then return true end
+    if at > 1 and string.find(string.sub(text, at - 1, at - 1), "[^%w_%.%-]") ~= nil then return true end
+    from = at + 1
+  end
+end
+
 --- Whether a literal part still names a root, spelled in a way the parts cannot carry: with
 --- backslashes, in another case, relative to the project, or running on into a longer name.
 local function names_a_root_it_cannot_spell(parts, roots)
   local needles = { string.lower(plan.normalised(roots.build)), string.lower(plan.normalised(roots.project)),
                     string.lower(roots.read_dir) }
-  for _, part in ipairs(parts) do
+  for index, part in ipairs(parts) do
     if type(part) == "string" then
       local folded = string.lower((string.gsub(part, "\\", "/")))
+      local follows_a_root = index > 1 and type(parts[index - 1]) == "table"
       for _, needle in ipairs(needles) do
-        if string.find(folded, needle, 1, true) ~= nil then return true end
+        if holds_at_a_name_start(folded, needle, follows_a_root) then return true end
       end
     end
   end
@@ -130,10 +145,70 @@ local function configured_output(argument, from_relative, build)
 end
 
 --- Each `${name}`, `$ENV{name}` and `$CACHE{name}` the text refers to, as it spells it.
-local function references_in(text)
-  local references = {}
+local function references_in(text, references)
   for kind, name in string.gmatch(text, "%$(%u*){([^{}%$]*)}") do
     references[#references + 1] = { kind = kind, name = name }
+  end
+  return references
+end
+
+local function end_of_quoted(call, position)
+  local at = position + 1
+  while at <= #call do
+    local char = string.sub(call, at, at)
+    if char == "\\" then at = at + 2
+    elseif char == '"' then return at
+    else at = at + 1 end
+  end
+  return #call
+end
+
+local function end_of_bracket(call, position, level)
+  local _, stop = string.find(call, "]" .. level .. "]", position, true)
+  return stop or #call
+end
+
+--- The arguments of the call that opens the text, each `{ text, expands }`: quoted, bracket and
+--- unquoted arguments, with comments and nested parentheses left out.
+local function arguments_of(call)
+  local opening = string.find(call, "(", 1, true)
+  local arguments, position, depth = {}, (opening or #call) + 1, 0
+  while position <= #call do
+    local char = string.sub(call, position, position)
+    local level = string.match(call, "^%[(=*)%[", position)
+    if string.find(char, "%s") ~= nil then
+      position = position + 1
+    elseif char == "#" then
+      local comment = string.match(call, "^#%[(=*)%[", position)
+      position = (comment ~= nil and end_of_bracket(call, position, comment)
+                  or string.find(call, "\n", position, true) or #call) + 1
+    elseif char == "(" or char == ")" then
+      if char == ")" and depth == 0 then break end
+      depth = depth + (char == "(" and 1 or -1)
+      position = position + 1
+    elseif char == '"' then
+      local stop = end_of_quoted(call, position)
+      arguments[#arguments + 1] = { text = string.sub(call, position, stop), expands = true }
+      position = stop + 1
+    elseif level ~= nil then
+      local stop = end_of_bracket(call, position, level)
+      arguments[#arguments + 1] = { text = string.sub(call, position, stop), expands = false }
+      position = stop + 1
+    else
+      local stop = (string.find(call, "[%s()#\"]", position) or #call + 1) - 1
+      arguments[#arguments + 1] = { text = string.sub(call, position, stop), expands = true }
+      position = stop + 1
+    end
+  end
+  return arguments
+end
+
+--- What the text arguments of a `file(WRITE|APPEND)` call refer to: the mode and the path are
+--- left out, because the expanded path is checked to lie in the build.
+local function text_references_of(call)
+  local references = {}
+  for index, argument in ipairs(arguments_of(call)) do
+    if index > 2 and argument.expands then references_in(argument.text, references) end
   end
   return references
 end
@@ -182,14 +257,26 @@ local function is_spelled(reference, projects)
   return project ~= nil and projects[project] == true
 end
 
---- The first reference a written file's calls make to a value that is not the project's own.
-local function refused_reference(references, projects)
+local EVALUATED_WHY = "is written by code that cmake_language(EVAL) runs, which the migration does not read"
+
+--- Why a written file's calls cannot be carried, or nil: code an eval ran, or the first reference
+--- to a value that is not the project's own.
+local function refused_why(references, projects)
   for _, reference in ipairs(references) do
+    if reference.kind == "EVAL" then return EVALUATED_WHY end
     if not is_spelled(reference, projects) then
-      return string.format("$%s{%s}", reference.kind, reference.name)
+      return string.format("writes the value of $%s{%s}, which the migration cannot tell from a host check"
+                           .. " or a program's output", reference.kind, reference.name)
     end
   end
   return nil
+end
+
+--- Where the `cmake_language(EVAL CODE)` call stands that ran an entry, else nil.
+--- @implNote such an entry is traced with a `file` of `<file>:<line>:EVAL` and a line of the code
+--- string, so it has no source file to read.
+local function evaluated_in(from_relative)
+  return string.match(from_relative, "^(.*:%d+):EVAL$")
 end
 
 --- @implNote only a command run from a file below the project, outside the build and outside
@@ -207,8 +294,10 @@ local function visit(entry, from_relative, roots, state)
   if command == "project" and args[1] ~= nil then
     state.projects[args[1]] = true
   elseif command == "file" and WRITES[args[1]] then
-    local references = references_in(call_text(entry, from_relative, roots.read_source, state.sources))
-    record_write(state.files, args, where, references, state.build)
+    local evaluated = evaluated_in(from_relative)
+    local references = evaluated ~= nil and { { kind = "EVAL" } }
+                       or text_references_of(call_text(entry, from_relative, roots.read_source, state.sources))
+    record_write(state.files, args, evaluated or where, references, state.build)
   elseif command == "configure_file" then
     record_configure(state.files, args, from_relative, where, state.project, state.build)
   end
@@ -216,7 +305,7 @@ end
 
 local function written_entry(file, roots, projects)
   local parts = parts_of(file.text, roots.build, roots.project)
-  return { parts = parts, where = file.where, refused = refused_reference(file.references, projects),
+  return { parts = parts, where = file.where, refused = refused_why(file.references, projects),
            unspellable = names_a_root_it_cannot_spell(parts, roots) }
 end
 
@@ -280,8 +369,7 @@ local function directory_state(writes, directory)
     end
     if written == nil or values.escapes_cmake(path) then return {} end
     if written.refused ~= nil then
-      return { blocked = { path = path, where = written.where, why = string.format('writes the value of %s,'
-               .. " which the migration cannot tell from a host check or a program's output", written.refused) } }
+      return { blocked = { path = path, where = written.where, why = written.refused } }
     end
     if written.unspellable then
       return { blocked = { path = path, where = written.where,
