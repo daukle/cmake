@@ -1,6 +1,7 @@
 local values = daukle.require("lib/values")
 local targets = daukle.require("lib/targets")
 local tests = daukle.require("lib/tests")
+local run_targets = daukle.require("lib/run_targets")
 local find_packages = daukle.require("lib/find_packages")
 
 local LANGUAGES = { c = "C", ["c++"] = "CXX" }
@@ -325,6 +326,7 @@ local function read(context)
     buildArgs = values.string_list(config.buildArgs, "buildArgs", "arguments", "argument"),
     runArgs = values.string_list(config.runArgs, "runArgs", "arguments", "argument"),
     tests = tests.tests_of(config, project_targets),
+    runTargets = run_targets.run_targets_of(config, project_targets),
     dashboard = dashboard_of(config.dashboard),
     writtenFiles = written_files_of(config.writtenFiles),
     testArgs = values.string_list(config.testArgs, "testArgs", "arguments", "argument"),

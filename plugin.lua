@@ -32,6 +32,7 @@ local migrator = daukle.require("lib/migrator")
 local migrate_read = daukle.require("lib/migrate_read")
 local migrate_tests = daukle.require("lib/migrate_tests")
 local trace = daukle.require("lib/trace")
+local run_targets = daukle.require("lib/run_targets")
 
 daukle.toolchain{
   name = "cmake",
@@ -258,9 +259,29 @@ end
 local document = declarative_manifest()
 local target_tasks = document ~= nil and manifest.task_targets(document) or {}
 local a_target_owns_the_test_task = false
+local taken_by_a_target = {}
 for _, target in ipairs(target_tasks) do
   if target.task == manifest.TEST_TASK then a_target_owns_the_test_task = true end
+  taken_by_a_target[target.task] = true
 end
+
+--[[ A run target is built like any target, and building it runs its program.
+     @implNote one named like an executable's run task, as `run-x` for `x` is, takes that task: it is
+     the project's own word for running `x`, and both would otherwise claim one name. One named like a
+     target or a lifecycle verb is refused by the run's read, so it is left out here. ]]
+local run_target_tasks = {}
+for _, run_target in ipairs(document ~= nil and run_targets.task_run_targets(document) or {}) do
+  if not taken_by_a_target[run_target.task] and not run_targets.RESERVED_TASKS[run_target.task]
+     and not run_target_tasks[run_target.task] then
+    run_target_tasks[run_target.task] = true
+    daukle.task{
+      name = "cmake:" .. run_target.task,
+      dependsOn = { "cmake:configure" },
+      run = build_target(run_target.name),
+    }
+  end
+end
+
 for _, target in ipairs(target_tasks) do
   -- The CMake target keeps the user's case; only the task name is lowercased,
   -- so "--target" takes the original and the two are not interchangeable.
@@ -269,7 +290,7 @@ for _, target in ipairs(target_tasks) do
     dependsOn = { "cmake:configure" },
     run = build_target(target.name),
   }
-  if target.kind == "executable" then
+  if target.kind == "executable" and not run_target_tasks["run-" .. target.task] then
     daukle.task{
       name = "cmake:run-" .. target.task,
       dependsOn = { "cmake:" .. target.task },

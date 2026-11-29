@@ -1,8 +1,8 @@
 # Authoring notes
 
 This plugin is multi-file. `plugin.lua` declares the toolchain and the three tasks; `lib/manifest`
-validates the `[toolchains.cmake]` block into a spec, with `lib/targets` reading the target list
-and `lib/values` checking each value; `lib/generate` renders that spec into
+validates the `[toolchains.cmake]` block into a spec, with `lib/targets` reading the target list,
+`lib/run_targets` the run targets and `lib/values` checking each value; `lib/generate` renders that spec into
 `CMakeLists.txt`; `lib/cmakes` holds the pinned archive table. Only `lib/manifest` reads
 `context.config` or `context.toolchain`.
 
@@ -48,6 +48,7 @@ version = "4.4"
 | `findPackages` | none | packages CMake finds on the HOST with `find_package`; see Dependencies |
 | `tests` | none | a list of tests that `cmake:test` runs through ctest; see Tasks |
 | `writtenFiles` | none | files the build writes into its build directory when it configures; see below |
+| `runTargets` | none | CMake targets that run an executable the build produces, each with a task; see Tasks |
 | `testArgs` | none | passed to ctest after its own flags, e.g. `["-R", "unit", "-j", "4"]` |
 | `targets` | none | a list of targets; see below. Declaring it moves every target key above onto each target |
 | `default` | the only executable | which executable `cmake:run` means, when there is more than one |
@@ -424,6 +425,25 @@ directory), `labels` (words that `testArgs = ["-L", "fast"]` selects by), `timeo
 seconds) and `willFail` (the test passes when the program fails). A target
 called `test` already owns the task `cmake:test`, so a project with one keeps it and gets no test
 task, and declaring `tests` beside it is refused until the target is renamed.
+
+**A run target is a CMake target that runs an executable target**, with arguments and a working
+directory in the forms a test takes, rendered as `add_custom_target(<name> COMMAND $<TARGET_FILE:<target>>
+<args> DEPENDS <target> [WORKING_DIRECTORY ...] VERBATIM)`:
+
+```toml
+[[toolchains.cmake.runTargets]]
+name             = "run-checks"
+target           = "checks"
+args             = [{ path = "data/in.txt" }]
+workingDirectory = { build = "runs" }
+```
+
+Without `workingDirectory` it runs in the build directory. Each gets the task `cmake:<name>`, which
+builds the run target and so builds and runs its program. **One named `run-<target>` takes that
+target's own `cmake:run-<target>`**, which then runs the program with the run target's arguments
+rather than `runArgs`: it is the project's own word for running it, and the two would otherwise
+claim one name. A run target's `name` holds letters, digits, `.`, `_` and `-`, may not be a target's
+name in any case, nor `build`, `run`, `configure`, `test` or `plan`, and two may not share one.
 
 `cmake:build`, `cmake:run` and `cmake:test` are named through `daukle/lifecycle`, which this plugin requires
 and which checks each declaration against the contract its name promises. `cmake:configure` is
