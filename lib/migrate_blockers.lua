@@ -1,5 +1,6 @@
 local plan = daukle.require("lib/plan")
 local values = daukle.require("lib/values")
+local trace = daukle.require("lib/trace")
 
 local SURFACE = "CMAKE-SURFACE.md: "
 local TARGETS_ROW = SURFACE .. "2. Targets"
@@ -13,6 +14,11 @@ local COMPILED = {
 
 local function blocker(construct, where, why, surface)
   return { construct = construct, where = where, why = why, surface = surface }
+end
+
+local function configured_why(what, configured)
+  return string.format('%s, and "%s" is written by configure_file from "%s", whose values the migration'
+                       .. ' does not carry yet', what, configured.path, configured.template)
 end
 
 --- @implNote the read's build directory lies below the project, under `build/`, so a file a
@@ -38,9 +44,15 @@ local function is_fetched(target, reply)
 end
 
 --- What blocks compiling one source, or nil.
-local function source_blocker(target, source, where, reply, root)
+local function source_blocker(target, source, where, reply, root, writes)
   local relative = plan.project_relative(source.path, reply.source_root, root)
-  if source.isGenerated then
+  local in_build = plan.build_relative(source.path, reply.source_root, reply.build_root)
+  local configured = in_build ~= nil and writes.configured[in_build] or nil
+  if configured ~= nil then
+    return blocker(target.name, configured.where,
+                   configured_why(string.format('compiles "%s"', source.path),
+                                  { path = in_build, template = configured.template }), LOGIC_ROW)
+  elseif source.isGenerated then
     return blocker(target.name, where, string.format('compiles the generated source "%s"',
                    relative or source.path), LOGIC_ROW)
   elseif relative == nil then
@@ -53,19 +65,34 @@ local function source_blocker(target, source, where, reply, root)
   return nil
 end
 
-local function source_blockers(target, where, reply, root, out)
+local function source_blockers(target, where, reply, root, writes, out)
   for _, source in ipairs(target.sources or {}) do
     if plan.object_library_of(source, reply) == nil then
-      out[#out + 1] = source_blocker(target, source, where, reply, root)
+      out[#out + 1] = source_blocker(target, source, where, reply, root, writes)
     end
   end
 end
 
-local function include_blockers(target, where, reply, root, out)
+--- What blocks an include directory in the read's build, or nil when the translation carries it.
+local function build_include_blocker(target, where, include, directory, writes)
+  local state = trace.directory_state(writes, directory)
+  if state.carried ~= nil then return nil end
+  local what = string.format('includes "%s"', include.path)
+  if state.configured ~= nil then
+    return blocker(target.name, state.configured.where, configured_why(what, state.configured), LOGIC_ROW)
+  end
+  return blocker(target.name, where, what .. ", a directory of the build holding files the migration"
+                 .. " does not carry", LOGIC_ROW)
+end
+
+local function include_blockers(target, where, reply, root, writes, out)
   for _, group in ipairs(target.compileGroups or {}) do
     for _, include in ipairs(group.includes or {}) do
+      local directory = plan.build_relative(include.path, reply.source_root, reply.build_root)
       local relative = plan.project_relative(include.path, reply.source_root, root)
-      if relative == nil or is_build_output(relative) then
+      if directory ~= nil then
+        out[#out + 1] = build_include_blocker(target, where, include, directory, writes)
+      elseif relative == nil or is_build_output(relative) then
         out[#out + 1] = blocker(target.name, where, string.format('includes "%s", outside the project',
                                 relative or include.path), REQUIREMENTS_ROW)
       end
@@ -171,7 +198,7 @@ local function is_one_group_per_language(target)
   return settings_of(groups[1]) == settings_of(groups[2]) and compiles_each_source_as_its_extension(target)
 end
 
-local function target_blockers(target, reply, root, translated_entry, out)
+local function target_blockers(target, reply, root, translated_entry, writes, out)
   local where = where_of(target, reply, root)
   if plan.is_dashboard_target(target) then return end
   if target.type == "UTILITY" then
@@ -185,8 +212,8 @@ local function target_blockers(target, reply, root, translated_entry, out)
                             .. " model does not carry", DEPENDENCIES_ROW)
     return
   end
-  source_blockers(target, where, reply, root, out)
-  include_blockers(target, where, reply, root, out)
+  source_blockers(target, where, reply, root, writes, out)
+  include_blockers(target, where, reply, root, writes, out)
   imported_link_blockers(target, where, reply, out)
   if #(target.compileGroups or {}) > 1 and not is_one_group_per_language(target) then
     out[#out + 1] = blocker(target.name, where, "compiles its sources with different settings, and a"
@@ -200,7 +227,8 @@ end
 
 --- Every construct of the read model a migration cannot carry, in core's blocker shape.
 --- @param translated what `migrate_translate.translate` returned
-local function of(reply, root, translated)
+--- @param writes what the read's configure wrote, from `migrate_read.read`
+local function of(reply, root, translated, writes)
   local entries = {}
   for _, entry in ipairs(translated.config.targets or {}) do entries[entry.name] = entry end
   local names = {}
@@ -209,7 +237,7 @@ local function of(reply, root, translated)
   end
   table.sort(names)
   local out = {}
-  for _, name in ipairs(names) do target_blockers(reply.targets[name], reply, root, entries[name], out) end
+  for _, name in ipairs(names) do target_blockers(reply.targets[name], reply, root, entries[name], writes, out) end
   return out
 end
 

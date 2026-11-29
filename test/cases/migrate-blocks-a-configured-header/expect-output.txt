@@ -1,0 +1,1 @@
+is written by configure_file from "version.h.in", whose values the migration does not carry yet
