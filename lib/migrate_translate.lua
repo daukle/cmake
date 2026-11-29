@@ -224,16 +224,12 @@ end
 --- A target's links split by where each name comes from, imported names recorded per namespace.
 local function links_of(target, reply, imported)
   local links, system = {}, {}
-  for _, link in ipairs(target.linkLibraries or {}) do
+  for _, link in ipairs(plan.flattened_links(reply, target)) do
     if link.id ~= nil then
       local name = plan.name_of_id(link.id)
       local abstract = reply.abstract[name]
-      if abstract ~= nil and abstract.imported then
-        links[#links + 1] = name
-        imported[name] = true
-      elseif not plan.is_project_interface(reply, name) then
-        links[#links + 1] = name
-      end
+      links[#links + 1] = name
+      if abstract ~= nil and abstract.imported then imported[name] = true end
     elseif link.fragment ~= nil then
       system[#system + 1] = link.fragment
     end

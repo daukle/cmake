@@ -6,17 +6,15 @@ local RUN_TARGET_KEYS = { name = true, target = true, args = true, workingDirect
 --- The tasks this toolchain declares itself, which a run target's task would collide with.
 local RESERVED_TASKS = { build = true, run = true, configure = true, plan = true, [tests.TEST_TASK] = true }
 
---- The targets CMake declares itself on some generator, by lowercased name, which it refuses a project's own of.
 local CMAKE_TARGETS = {
   all = true, clean = true, help = true, install = true, package = true, package_source = true, test = true,
   zero_check = true, all_build = true, run_tests = true, edit_cache = true, rebuild_cache = true,
+  list_install_components = true,
 }
 
---- The prefixes of the targets `include(CTest)` declares, such as `Nightly` and `ExperimentalSubmit`.
 local DASHBOARD_PREFIXES = { "nightly", "experimental", "continuous" }
 
-local function is_cmake_target(task, dashboard)
-  if CMAKE_TARGETS[task] then return true end
+local function is_like_a_dashboard_target(task, dashboard)
   if not dashboard then return false end
   for _, prefix in ipairs(DASHBOARD_PREFIXES) do
     if string.sub(task, 1, #prefix) == prefix then return true end
@@ -36,8 +34,12 @@ local function checked_name(value, at, target_tasks, seen, dashboard)
                         tostring(value)), 0)
   end
   local task = targets.task_name_of(value)
-  if is_cmake_target(task, dashboard) then
+  if CMAKE_TARGETS[task] then
     error(string.format('%s is called "%s", which CMake reserves for a target of its own', at, value), 0)
+  end
+  if is_like_a_dashboard_target(task, dashboard) then
+    error(string.format('%s is called "%s", which collides with the dashboard targets include(CTest) adds,'
+                        .. ' such as Nightly and ExperimentalSubmit', at, value), 0)
   end
   if RESERVED_TASKS[task] then
     error(string.format('%s is called "%s", which is already a task this toolchain declares:'

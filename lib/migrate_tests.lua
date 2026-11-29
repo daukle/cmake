@@ -33,7 +33,6 @@ local function needs_build(tests)
   return false
 end
 
-
 local function target_of_program(program, reply)
   local wanted = plan.normalised(program)
   for name, target in pairs(reply.targets) do

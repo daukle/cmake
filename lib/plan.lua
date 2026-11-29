@@ -120,9 +120,35 @@ end
 --- @implNote a link to an object library adds its objects, which the source lines already name,
 --- and its usage requirements, which the group lines already compare; `$<TARGET_OBJECTS>` adds
 --- the same objects with no link, so leaving the link out lets the two spellings compare equal.
+local function link_key(link)
+  return link.id ~= nil and ("id " .. link.id) or ("fragment " .. tostring(link.fragment))
+end
+
+local function flatten_into(reply, links, out, seen)
+  for _, link in ipairs(links or {}) do
+    local name = link.id ~= nil and name_of_id(link.id) or nil
+    if not seen[link_key(link)] then
+      seen[link_key(link)] = true
+      if name ~= nil and is_project_interface(reply, name) then
+        flatten_into(reply, reply.abstract[name].interfaceLinkLibraries, out, seen)
+      else
+        out[#out + 1] = link
+      end
+    end
+  end
+  return out
+end
+
+--- A target's link items, each project interface library replaced by the items it passes on, each once.
+--- @implNote the translation flattens a project interface library into what links it, so both sides of the
+--- proof spell a link through one the way the generated build, which links the items directly, reports it.
+local function flattened_links(reply, target)
+  return flatten_into(reply, target.linkLibraries, {}, {})
+end
+
 local function link_lines(reply, target)
   local lines = {}
-  for _, link in ipairs(target.linkLibraries or {}) do
+  for _, link in ipairs(flattened_links(reply, target)) do
     if link.id ~= nil then
       local name = name_of_id(link.id)
       if not is_project_interface(reply, name) and not is_object_library(reply, name) then
@@ -165,8 +191,6 @@ local function is_listed(target)
   return not target.isGeneratorProvided and target.name ~= "ALL_BUILD" and target.name ~= "ZERO_CHECK"
 end
 
---- The project targets a target depends on, by name and sorted, CMake's own left out: what a link, a run
---- target's `DEPENDS` and `add_dependencies` build before it.
 local function dependency_names(reply, target)
   local names = {}
   for _, dependency in ipairs(target.dependencies or {}) do
@@ -241,8 +265,9 @@ local function project_relative(path, base, project_root)
   return below(absolute(path, base), normalised(project_root))
 end
 
-return { FILE = FILE, text = text, is_absolute = is_absolute, normalised = normalised, project_relative = project_relative,
+return { FILE = FILE, text = text, is_absolute = is_absolute, normalised = normalised,
+         project_relative = project_relative,
          build_relative = build_relative,
          name_of_id = name_of_id, is_project_interface = is_project_interface, is_listed = is_listed,
-         dependency_names = dependency_names,
+         dependency_names = dependency_names, flattened_links = flattened_links,
          is_dashboard_target = is_dashboard_target, object_library_of = object_library_of }

@@ -202,15 +202,33 @@ local function is_one_group_per_language(target)
   return settings_of(groups[1]) == settings_of(groups[2]) and compiles_each_source_as_its_extension(target)
 end
 
---- The targets a link or an object library's objects already make a target depend on, by name.
-local function link_dependencies_of(target, reply)
-  local implied = {}
-  for _, link in ipairs(target.linkLibraries or {}) do
-    if link.id ~= nil then implied[plan.name_of_id(link.id)] = true end
+local function linked_names_of(target, reply)
+  local names = {}
+  for _, key in ipairs({ "linkLibraries", "interfaceLinkLibraries" }) do
+    for _, link in ipairs(target[key] or {}) do
+      if link.id ~= nil then names[#names + 1] = plan.name_of_id(link.id) end
+    end
   end
   for _, source in ipairs(target.sources or {}) do
-    local library = plan.object_library_of(source, reply)
-    if library ~= nil then implied[library] = true end
+    names[#names + 1] = plan.object_library_of(source, reply)
+  end
+  return names
+end
+
+--- @implNote CMake orders a target after the whole static link closure, so `app -> core -> util` gives
+--- `app` a dependency on `util` while its own `linkLibraries` names only `core`, and an interface library
+--- passes its `interfaceLinkLibraries` on the same way.
+local function link_dependencies_of(target, reply)
+  local implied, pending = {}, linked_names_of(target, reply)
+  while #pending > 0 do
+    local name = table.remove(pending)
+    if not implied[name] then
+      implied[name] = true
+      local linked = reply.targets[name] or reply.abstract[name]
+      for _, next_name in ipairs(linked ~= nil and linked_names_of(linked, reply) or {}) do
+        pending[#pending + 1] = next_name
+      end
+    end
   end
   return implied
 end

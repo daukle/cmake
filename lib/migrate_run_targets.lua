@@ -1,8 +1,6 @@
 local migrate_tests = daukle.require("lib/migrate_tests")
 local plan = daukle.require("lib/plan")
 
---- The `add_custom_target` keywords other than `COMMAND` that take values: `DEPENDS`, `BYPRODUCTS` and
---- `SOURCES` a list, the others one.
 local VALUE_KEYWORDS = {
   DEPENDS = true, BYPRODUCTS = true, SOURCES = true, WORKING_DIRECTORY = true, COMMENT = true, JOB_POOL = true,
   JOB_SERVER_AWARE = true,
@@ -13,7 +11,6 @@ local FLAG_KEYWORDS = { VERBATIM = true, USES_TERMINAL = true, COMMAND_EXPAND_LI
 
 local REFUSED_VALUE_KEYWORDS = { "BYPRODUCTS", "SOURCES", "JOB_POOL", "JOB_SERVER_AWARE" }
 
---- What the generated run target drops and the migration reports, each a keyword the original held.
 local DROPPED_KEYWORDS = { COMMENT = "lists", USES_TERMINAL = "flags" }
 
 local TARGET_FILE = "^%$<TARGET_FILE:([^<>]+)>$"
