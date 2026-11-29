@@ -169,11 +169,13 @@ local function append(lines, more)
   for _, line in ipairs(more) do lines[#lines + 1] = line end
 end
 
+--- @implNote a `UTILITY` target is named and nothing more: its sources are the rule files each build
+--- names by its own directory, and what a run target runs is compared by its own line.
 local function target_block(reply, target, project_root)
   local roots = { base = reply.source_root, project = project_root, build = normalised(reply.build_root) }
   local lines = { string.format("target %s %s", target.name, target.type),
                   "  output " .. (target.nameOnDisk or "-") }
-  if is_dashboard_target(target) then return table.concat(lines, "\n") end
+  if target.type == "UTILITY" then return table.concat(lines, "\n") end
   append(lines, source_lines(reply, target, roots))
   for _, group in ipairs(target.compileGroups or {}) do append(lines, group_lines(group, roots)) end
   append(lines, link_lines(reply, target))
@@ -186,7 +188,8 @@ end
 --- @param project_root the project's absolute path, in any spelling CMake might use
 --- @param test_lines one line per test, already sorted, from `migrate_tests.plan_line`
 --- @param written_lines one line per written file, from `trace.plan_line`
-local function text(reply, project_root, test_lines, written_lines)
+--- @param run_lines one line per run target, already sorted, from `migrate_run_targets.plan_lines`
+local function text(reply, project_root, test_lines, written_lines, run_lines)
   local root = normalised(project_root)
   local names = {}
   for name, target in pairs(reply.targets) do
@@ -202,6 +205,7 @@ local function text(reply, project_root, test_lines, written_lines)
     table.sort(sorted)
     blocks[#blocks + 1] = table.concat(sorted, "\n")
   end
+  if run_lines ~= nil and #run_lines > 0 then blocks[#blocks + 1] = table.concat(run_lines, "\n") end
   return table.concat(blocks, "\n\n") .. "\n"
 end
 

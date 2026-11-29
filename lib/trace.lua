@@ -27,6 +27,7 @@ local function is_traced_command(line)
   return string.find(line, '"cmd":"[Ff][Ii][Ll][Ee]"') ~= nil
       or string.find(line, '"cmd":"[Cc][Oo][Nn][Ff][Ii][Gg][Uu][Rr][Ee]_[Ff][Ii][Ll][Ee]"') ~= nil
       or string.find(line, '"cmd":"[Pp][Rr][Oo][Jj][Ee][Cc][Tt]"') ~= nil
+      or string.find(line, '"cmd":"[Aa][Dd][Dd]_[Cc][Uu][Ss][Tt][Oo][Mm]_[Tt][Aa][Rr][Gg][Ee][Tt]"') ~= nil
 end
 
 local function below(path, root)
@@ -300,6 +301,10 @@ local function visit(entry, from_relative, roots, state)
     record_write(state.files, args, evaluated or where, references, state.build)
   elseif command == "configure_file" then
     record_configure(state.files, args, from_relative, where, state.project, state.build)
+  elseif command == "add_custom_target" and args[1] ~= nil then
+    local words = {}
+    for index = 2, #args do words[#words + 1] = args[index] end
+    state.custom_targets[args[1]] = { words = words, where = evaluated_in(from_relative) or where }
   end
 end
 
@@ -311,11 +316,12 @@ end
 
 --- Every file the project's own CMake files wrote into the build, in trace order, the last writer
 --- winning: `written` holds `{ parts, where, refused, unspellable }` for `file(WRITE)` and
---- `file(APPEND)`, `configured` holds `{ template, where }` for `configure_file`.
+--- `file(APPEND)`, `configured` holds `{ template, where }` for `configure_file`, and `custom_targets` holds
+--- `{ words, where }` by name for `add_custom_target`, its words after the name as the trace expanded them.
 --- @param roots `{ project, build, read_dir, read_source }`: the absolute roots, the read's build
 --- directory relative to the project, and a reader of a file relative to the project
 local function scan(trace_text, roots)
-  local state = { files = {}, projects = {}, sources = {},
+  local state = { files = {}, projects = {}, sources = {}, custom_targets = {},
                   project = plan.normalised(roots.project), build = plan.normalised(roots.build) }
   for line in string.gmatch(trace_text, "[^\n]+") do
     if is_traced_command(line) then
@@ -329,7 +335,7 @@ local function scan(trace_text, roots)
     if file.text ~= nil then written[path] = written_entry(file, roots, state.projects)
     else configured[path] = { template = file.template, where = file.where } end
   end
-  return { written = written, configured = configured }
+  return { written = written, configured = configured, custom_targets = state.custom_targets }
 end
 
 local function files_below(directory, prefix, out)

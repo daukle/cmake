@@ -1,0 +1,5 @@
+target run-app UTILITY
+  output -
+target smoke UTILITY
+run-target run-app app args=marked project:data/in.txt build:out/ directory=build:runs
+run-target smoke app args= directory=-

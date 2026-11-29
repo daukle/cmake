@@ -69,8 +69,9 @@ local function build_relative(path, build_root)
   return string.sub(full, #base + 2)
 end
 
-local function working_directory_of(test, reply, root)
-  local directory = property_of(test, "WORKING_DIRECTORY")
+--- A configured working directory as `daukle/cmake` declares one: nil for the build root, `{ build }` for
+--- one in the build, a project directory as a string; and why it cannot be carried, else nil.
+local function directory_of(directory, reply, root)
   if directory == nil or is_build_root(directory, reply.build_root) then return nil, nil end
   local in_build = build_relative(directory, reply.build_root)
   local relative = in_build or plan.project_relative(directory, reply.source_root, root)
@@ -82,6 +83,10 @@ local function working_directory_of(test, reply, root)
   end
   if in_build ~= nil then return { build = in_build }, nil end
   return relative, nil
+end
+
+local function working_directory_of(test, reply, root)
+  return directory_of(property_of(test, "WORKING_DIRECTORY"), reply, root)
 end
 
 --- A list-valued property as ctest reports it: a list, or one `;`-separated string.
@@ -109,31 +114,32 @@ local function name_lists_of(test, blockers)
   return lists
 end
 
-local function refused_in_path(text, test, blockers)
+local function refused_in_path(text, refuse)
   if not values.escapes_cmake(text) then return false end
-  blockers[#blockers + 1] = blocker(test, 'passes "' .. text .. '", which holds a'
-                                    .. ' character daukle/cmake refuses in a generated file')
+  refuse('passes "' .. text .. '", which holds a character daukle/cmake refuses in a generated file')
   return true
 end
 
-local function argument_of(text, test, reply, root, blockers)
+--- A configured argument as `daukle/cmake` declares one: a string, `{ build }` or `{ path }`.
+--- @param refuse function(why), called for what the argument holds that cannot be carried
+local function argument_of(text, reply, root, refuse)
   if is_absolute(text) then
     local in_build = build_relative(text, reply.build_root)
     if in_build ~= nil then
-      if refused_in_path(in_build, test, blockers) then return text end
+      if refused_in_path(in_build, refuse) then return text end
       return { build = in_build .. (string.match(text, "[/\\]$") ~= nil and "/" or "") }
     end
     if is_build_root(text, reply.build_root) then
-      blockers[#blockers + 1] = blocker(test, 'passes "' .. text .. '", which lies in the old build')
+      refuse('passes "' .. text .. '", which lies in the old build')
       return text
     end
     local relative = plan.project_relative(text, reply.source_root, root)
     if relative ~= nil then
-      if refused_in_path(relative, test, blockers) then return text end
+      if refused_in_path(relative, refuse) then return text end
       return { path = relative }
     end
   end
-  refused_in_path(text, test, blockers)
+  refused_in_path(text, refuse)
   return text
 end
 
@@ -150,9 +156,10 @@ local function test_entry(test, reply, root, blockers)
                                         .. ", which daukle/cmake does not declare")
     end
   end
+  local function refuse(why) blockers[#blockers + 1] = blocker(test, why) end
   local args = {}
   for index = 2, #test.command do
-    args[#args + 1] = argument_of(test.command[index], test, reply, root, blockers)
+    args[#args + 1] = argument_of(test.command[index], reply, root, refuse)
   end
   local directory, outside = working_directory_of(test, reply, root)
   if outside ~= nil then blockers[#blockers + 1] = blocker(test, outside) end
@@ -177,7 +184,8 @@ local function of(listed_tests, reply, root)
   return tests, blockers
 end
 
-local function plan_arguments(args)
+--- A program's arguments as the plan spells them, each root a prefix.
+local function plan_words(args)
   local words = {}
   for _, argument in ipairs(args) do
     if type(argument) ~= "table" then
@@ -196,7 +204,7 @@ local function plan_line(test)
   local directory = test.workingDirectory
   if type(directory) == "table" then directory = "build:" .. directory.build end
   local line = string.format("test %s %s args=%s directory=%s labels=%s timeout=%s will-fail=%s", test.name,
-                             test.target, table.concat(plan_arguments(test.args), " "), directory or "-",
+                             test.target, table.concat(plan_words(test.args), " "), directory or "-",
                              table.concat(test.labels, ";"),
                              test.timeout ~= nil and string.format("%d", test.timeout) or "-",
                              test.willFail and "yes" or "no")
@@ -226,4 +234,5 @@ local function manifest_entries(tests)
 end
 
 return { listed = listed, needs_build = needs_build, of = of, plan_line = plan_line,
-         manifest_entries = manifest_entries }
+         manifest_entries = manifest_entries, argument_of = argument_of, directory_of = directory_of,
+         plan_words = plan_words }

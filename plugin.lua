@@ -33,6 +33,7 @@ local migrate_read = daukle.require("lib/migrate_read")
 local migrate_tests = daukle.require("lib/migrate_tests")
 local trace = daukle.require("lib/trace")
 local run_targets = daukle.require("lib/run_targets")
+local migrate_run_targets = daukle.require("lib/migrate_run_targets")
 
 daukle.toolchain{
   name = "cmake",
@@ -169,11 +170,11 @@ end
 
 local BUILD_DIR = "_b"
 
-local function configure(context, spec)
+local function configure(context, spec, extra)
   local cmake = provision_cmake(context, spec)
   local argv = { "-S", ".", "-B", BUILD_DIR, "-DCMAKE_BUILD_TYPE=" .. spec.buildType }
   append_toolchain(argv, context, spec)
-  daukle.exec(cmake, append(argv, spec.configureArgs))
+  daukle.exec(cmake, append(append(argv, extra), spec.configureArgs))
 end
 
 daukle.task{
@@ -321,6 +322,19 @@ if not a_target_owns_the_test_task then
   }))
 end
 
+local TRACE = BUILD_DIR .. "/" .. trace.FILE
+
+--- The plan's run target lines, read from the configure's trace as the migration's read reads the old build's.
+--- @implNote traced only when the manifest declares a run target: the file API names a `UTILITY` target but
+--- not its command, and every other plan reads nothing from a trace.
+local function run_target_lines(spec, reply, root, derived)
+  if #spec.runTargets == 0 then return {} end
+  local scanned = trace.scan(daukle.read(derived .. "/" .. TRACE),
+                             { project = root, build = reply.build_root, read_dir = derived .. "/" .. BUILD_DIR,
+                               read_source = function(relative) return daukle.read(relative) end })
+  return migrate_run_targets.plan_lines(migrate_run_targets.of(scanned.custom_targets, reply, root).carried)
+end
+
 --[[ Describes the build as CMake evaluated it, in the canonical text a migration's proof compares
      with the text the old build's read wrote: the configure runs again with a file API query so
      the reply describes exactly what cmake:build just built. ]]
@@ -330,7 +344,8 @@ daukle.task{
   run = function(context)
     local spec = manifest.read(context)
     file_api.write_query(BUILD_DIR)
-    configure(context, spec)
+    configure(context, spec, #spec.runTargets > 0
+              and { "--trace-expand", "--trace-format=json-v1", "--trace-redirect=" .. TRACE } or nil)
     local derived = "build/daukle/" .. (context.instance or context.toolchain.name)
     local reply = file_api.read_reply(derived .. "/" .. BUILD_DIR, spec.buildType)
     local root = reply.source_root .. "/" .. context.root
@@ -342,6 +357,7 @@ daukle.task{
       local text = daukle.read(derived .. "/" .. BUILD_DIR .. "/" .. file.path)
       written[#written + 1] = trace.plan_line(file.path, trace.parts_of(text, reply.build_root, root))
     end
-    daukle.write{ path = plan.FILE, text = plan.text(reply, root, migrate_read.plan_lines(tests), written) }
+    daukle.write{ path = plan.FILE, text = plan.text(reply, root, migrate_read.plan_lines(tests), written,
+                                                     run_target_lines(spec, reply, root, derived)) }
   end,
 }

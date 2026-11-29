@@ -202,12 +202,23 @@ local function is_one_group_per_language(target)
   return settings_of(groups[1]) == settings_of(groups[2]) and compiles_each_source_as_its_extension(target)
 end
 
-local function target_blockers(target, reply, root, translated_entry, writes, out)
+local UTILITY_WHY = "is a UTILITY target, which daukle/cmake does not declare"
+
+--- What blocks a `UTILITY` target the migration does not carry as a run target, or nil when it does.
+local function utility_blocker(target, where, run_targets)
+  for _, carried in ipairs(run_targets.carried) do
+    if carried.name == target.name then return nil end
+  end
+  local refused = run_targets.refused[target.name]
+  if refused == nil then return blocker(target.name, where, UTILITY_WHY, LOGIC_ROW) end
+  return blocker(target.name, refused.where, UTILITY_WHY .. ", and it " .. refused.why, LOGIC_ROW)
+end
+
+local function target_blockers(target, reply, root, translated_entry, writes, run_targets, out)
   local where = where_of(target, reply, root)
   if plan.is_dashboard_target(target) then return end
   if target.type == "UTILITY" then
-    out[#out + 1] = blocker(target.name, where, "is a UTILITY target, which daukle/cmake does not declare",
-                            LOGIC_ROW)
+    out[#out + 1] = utility_blocker(target, where, run_targets)
     return
   end
   if not COMPILED[target.type] then return end
@@ -232,7 +243,8 @@ end
 --- Every construct of the read model a migration cannot carry, in core's blocker shape.
 --- @param translated what `migrate_translate.translate` returned
 --- @param writes what the read's configure wrote, from `migrate_read.read`
-local function of(reply, root, translated, writes)
+--- @param run_targets what `migrate_run_targets.of` carried and refused
+local function of(reply, root, translated, writes, run_targets)
   local entries = {}
   for _, entry in ipairs(translated.config.targets or {}) do entries[entry.name] = entry end
   local names = {}
@@ -241,7 +253,9 @@ local function of(reply, root, translated, writes)
   end
   table.sort(names)
   local out = {}
-  for _, name in ipairs(names) do target_blockers(reply.targets[name], reply, root, entries[name], writes, out) end
+  for _, name in ipairs(names) do
+    target_blockers(reply.targets[name], reply, root, entries[name], writes, run_targets, out)
+  end
   return out
 end
 

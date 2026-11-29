@@ -1,0 +1,9 @@
+name = "run-reader"
+target = "reader"
+
+name = "reader-here"
+target = "reader"
+
+build = "tests"
+
+path = "data/input.txt"
