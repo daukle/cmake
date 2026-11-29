@@ -11,7 +11,7 @@ cmake = "./plugins/cmake"
 version = "4.4"
 
   [[toolchains.cmake.fetched]]
-  name    = "dep"
+  name    = "dep-kit.v2"
   url     = "@URL@"
   sha256  = "@SHA256@"
   targets = ["dep"]

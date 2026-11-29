@@ -1,2 +1,2 @@
-name = "dep"
+name = "dep-kit.v2"
 targets = ["dep"]

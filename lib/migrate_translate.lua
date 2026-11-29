@@ -369,7 +369,7 @@ local function translate(reply, root, configuration, root_text, cmake_version, w
     targets[#targets + 1] = target_entry(reply.targets[name], reply, root, configuration, imported,
                                          type(language) == "table", writes, carried, fetched_links)
   end
-  local fetched_entries = migrate_fetched.manifest_entries(fetched.carried, fetched_links)
+  local fetched_entries = migrate_fetched.manifest_entries(fetched, fetched_links)
   local config = { version = cmake_version, language = language,
                    minimumRequired = minimum_required_of(root_text), targets = targets }
   local written = written_files_of(carried, writes)

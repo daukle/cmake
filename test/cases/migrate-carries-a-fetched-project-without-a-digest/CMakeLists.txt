@@ -8,10 +8,10 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E tar czf "${archive}" CMakeLists.tx
                 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/third_party/dep" COMMAND_ERROR_IS_FATAL ANY)
 
 include(FetchContent)
-FetchContent_Declare(dep URL "${archive}" DOWNLOAD_EXTRACT_TIMESTAMP ON)
+FetchContent_Declare(dep-kit.v2 URL "${archive}" DOWNLOAD_EXTRACT_TIMESTAMP ON)
 set(DEP_ANSWER 42)
 set(UNRELATED_SETTING 1)
-FetchContent_MakeAvailable(dep)
+FetchContent_MakeAvailable(dep-kit.v2)
 
 add_executable(app main.c)
 target_link_libraries(app PRIVATE dep::dep)

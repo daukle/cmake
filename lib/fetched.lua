@@ -5,9 +5,9 @@ local CACHE_VARIABLE_KEYS = { value = true, type = true }
 local CACHE_TYPES = { BOOL = true, STRING = true, PATH = true, FILEPATH = true }
 
 local function checked_name(value, at)
-  if type(value) ~= "string" or string.match(value, "^[%w_]+$") == nil then
-    error(string.format('%s needs a "name", the CMake project name FetchContent declares, of letters, digits'
-                        .. ' and "_", not "%s"', at, tostring(value)), 0)
+  if type(value) ~= "string" or string.match(value, "^[%w_%.%-]+$") == nil then
+    error(string.format('%s needs a "name", the CMake project name FetchContent declares, of letters, digits,'
+                        .. ' "_", "-" and ".", not "%s"', at, tostring(value)), 0)
   end
   return value
 end
@@ -172,7 +172,6 @@ local function fetched_of(config)
   return out
 end
 
---- The target names every fetched project declares, which a link may name.
 local function target_names_of(fetched)
   local names = {}
   for _, entry in ipairs(fetched) do

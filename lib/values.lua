@@ -26,7 +26,7 @@ end
 local function escapes_a_quoted_argument(value)
   return string.find(value, '"', 1, true) ~= nil or string.find(value, "\\", 1, true) ~= nil
       or string.find(value, "\n", 1, true) ~= nil or string.find(value, "\r", 1, true) ~= nil
-      or string.find(value, "%$%u*{") ~= nil
+      or string.find(value, "%$[%w_]*{") ~= nil
 end
 
 local function reject_escapes(value, key)

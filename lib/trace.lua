@@ -21,17 +21,6 @@ local SPELLED_VARIABLES = {
   PROJECT_VERSION_MINOR = true, PROJECT_VERSION_PATCH = true, PROJECT_VERSION_TWEAK = true,
 }
 
---- @implNote a command name is case-insensitive and the trace keeps it as the file spells it, so the
---- filter runs before any line is parsed, which is what keeps a trace of several megabytes cheap.
-local function is_traced_command(line)
-  return string.find(line, '"cmd":"[Ff][Ii][Ll][Ee]"') ~= nil
-      or string.find(line, '"cmd":"[Cc][Oo][Nn][Ff][Ii][Gg][Uu][Rr][Ee]_[Ff][Ii][Ll][Ee]"') ~= nil
-      or string.find(line, '"cmd":"[Pp][Rr][Oo][Jj][Ee][Cc][Tt]"') ~= nil
-      or string.find(line, '"cmd":"[Aa][Dd][Dd]_[Cc][Uu][Ss][Tt][Oo][Mm]_[Tt][Aa][Rr][Gg][Ee][Tt]"') ~= nil
-      or string.find(line, '"cmd":"[Ss][Ee][Tt]"') ~= nil
-      or string.find(line, '"cmd":"[Ff][Ee][Tt][Cc][Hh][Cc][Oo][Nn][Tt][Ee][Nn][Tt]_') ~= nil
-end
-
 local function below(path, root)
   if string.sub(path, 1, #root + 1) == root .. "/" then return string.sub(path, #root + 2) end
   return nil
@@ -280,11 +269,11 @@ local function evaluated_in(from_relative)
   return string.match(from_relative, "^(.*:%d+):EVAL$")
 end
 
---- @implNote only a command run from a file below the project, outside the build and outside
---- anything FetchContent brought counts, which leaves out CMake's own modules and a try_compile.
+--- @implNote only a command run from a file below the project and outside the build counts, which leaves out
+--- CMake's own modules, a try_compile and anything FetchContent brought into the build.
 local function counted_source(entry, project, build)
   local from = plan.normalised(entry.file or "")
-  if below(from, build) ~= nil or string.find(from, "/_deps/", 1, true) ~= nil then return nil end
+  if below(from, build) ~= nil then return nil end
   return below(from, project)
 end
 
@@ -297,26 +286,48 @@ end
 local FETCH_COMMANDS = { fetchcontent_declare = "declared", fetchcontent_makeavailable = "made_available",
                          fetchcontent_populate = "populated" }
 
-local function record_fetch_command(state, kind, args, where, order)
-  if kind == "declared" then
-    if args[1] ~= nil then
-      local rest = {}
-      for index = 2, #args do rest[#rest + 1] = args[index] end
-      state.fetch.declared[string.lower(args[1])] = { name = args[1], args = rest, where = where }
-    end
-    return
+--- The project's own commands that change a variable other than by `set` and `unset`.
+local TOUCHING_COMMANDS = { option = true, cmake_dependent_option = true, list = true, string = true }
+
+local function same_arguments(left, right)
+  if #left ~= #right then return false end
+  for index = 1, #left do
+    if left[index] ~= right[index] then return false end
   end
-  state.fetch[kind][#state.fetch[kind] + 1] = { names = args, where = where, order = order }
+  return true
 end
 
-local function visit(entry, from_relative, roots, state, order)
+--- @implNote FetchContent keeps the first declaration of a name, so a later one is recorded only as a conflict
+--- when its arguments differ.
+local function record_declaration(state, args, where, order)
+  if args[1] == nil then return end
+  local rest = {}
+  for index = 2, #args do rest[#rest + 1] = args[index] end
+  local key = string.lower(args[1])
+  local first = state.fetch.declared[key]
+  if first == nil then
+    state.fetch.declared[key] = { name = args[1], args = rest, where = where, order = order }
+  elseif first.conflict == nil and not same_arguments(first.args, rest) then
+    first.conflict = where
+  end
+end
+
+local function record_fetch_command(state, kind, args, where, order, scope)
+  if kind == "declared" then return record_declaration(state, args, where, order) end
+  state.fetch[kind][#state.fetch[kind] + 1] = { names = args, where = where, order = order, scope = scope }
+end
+
+local function visit(entry, from_relative, roots, state, order, scope)
   local where = from_relative .. ":" .. string.format("%d", entry.line or 0)
   local args = entry.args or {}
   local command = string.lower(entry.cmd)
   if FETCH_COMMANDS[command] ~= nil then
-    record_fetch_command(state, FETCH_COMMANDS[command], args, where, order)
-  elseif command == "set" and args[1] ~= nil then
-    state.fetch.sets[#state.fetch.sets + 1] = { args = args, where = where, order = order }
+    record_fetch_command(state, FETCH_COMMANDS[command], args, where, order, scope)
+  elseif (command == "set" or command == "unset") and args[1] ~= nil then
+    state.fetch.sets[#state.fetch.sets + 1] = { args = args, unset = command == "unset", where = where,
+                                                order = order, scope = scope }
+  elseif TOUCHING_COMMANDS[command] then
+    state.fetch.touches[#state.fetch.touches + 1] = { command = command, args = args, where = where, order = order }
   elseif command == "project" and args[1] ~= nil then
     state.projects[args[1]] = true
   elseif command == "file" and WRITES[args[1]] then
@@ -339,20 +350,34 @@ local function written_entry(file, roots, projects)
            unspellable = names_a_root_it_cannot_spell(parts, roots) }
 end
 
---- The file a fetched project's own entry wrote below the build, absolute in its arguments, else nil.
+--- The file a fetched project's own entry wrote, as its arguments name it, and whether a relative one lies in
+--- the current binary directory, else nil.
 local function fetched_output_of(entry)
   local args, command = entry.args or {}, string.lower(entry.cmd)
-  if command == "configure_file" then return args[2] end
+  if command == "configure_file" then return args[2], true end
   if command ~= "file" then return nil end
-  if WRITES[args[1]] then return args[2] end
-  if args[1] == "GENERATE" and args[2] == "OUTPUT" then return args[3] end
+  if WRITES[args[1]] then return args[2], false end
+  if (args[1] == "GENERATE" or args[1] == "CONFIGURE") and args[2] == "OUTPUT" then return args[3], true end
   return nil
 end
 
-local function record_fetched_output(state, entry, name)
-  local output = fetched_output_of(entry)
-  if output == nil or not is_absolute(output) then return end
-  local relative = below(plan.normalised(output), state.build)
+--- @implNote a relative output is taken to lie in the binary directory matching the file that ran it, as for
+--- the project's own `configure_file`; both sides of the proof resolve it the same way.
+local function record_fetched_output(state, entry, name, relative_file)
+  local output, in_binary = fetched_output_of(entry)
+  if output == nil then return end
+  local full
+  if is_absolute(output) then
+    full = plan.normalised(output)
+  elseif in_binary then
+    local _, _, rest = plan.fetched_place_of(relative_file)
+    local directory = directory_of(rest)
+    full = plan.normalised(state.build .. "/_deps/" .. name .. "-build/" .. (directory ~= "" and (directory .. "/") or "")
+                           .. output)
+  else
+    return
+  end
+  local relative = below(full, state.build)
   if relative ~= nil then state.fetch.writes[relative] = name end
 end
 
@@ -361,10 +386,11 @@ local function record_words(words, text)
   for word in string.gmatch(text, "[%a_][%w_]*") do words[word] = true end
 end
 
---- An entry a fetched project's own files ran: the names its call text reads and what it writes.
+--- An entry a fetched project's own files ran: the names its call text reads, what it writes and what it
+--- declares.
 --- @implNote matched on the line before it is parsed, because a fetched project such as abseil runs
 --- tens of thousands of traced lines and most are only read for their words, once per call.
-local function visit_fetched(line, file, name, roots, state)
+local function visit_fetched(line, file, name, roots, state, command, order)
   local first = tonumber(string.match(line, '"line":(%d+)') or "")
   local from_project = below(file, state.project)
   if first ~= nil and from_project ~= nil then
@@ -377,14 +403,19 @@ local function visit_fetched(line, file, name, roots, state)
                                                       roots.read_source, state.sources))
     end
   end
-  if is_traced_command(line) then record_fetched_output(state, daukle.json_parse(line), name) end
+  if command == "file" or command == "configure_file" then
+    record_fetched_output(state, daukle.json_parse(line), name, below(file, state.build))
+  elseif command == "fetchcontent_declare" then
+    local declared = string.lower(string.match(line, '"args":%["([^"]*)"') or "")
+    if declared ~= "" and state.fetch.nested_declared[declared] == nil then
+      state.fetch.nested_declared[declared] = { by = name, order = order }
+    end
+  end
 end
 
 --- The fetched project a trace line was run from, by its lowercased name, and its file, else nil.
-local function fetched_file_of(line, build)
-  if string.find(line, "/_deps/", 1, true) == nil then return nil end
-  local file = string.match(line, '"file":"([^"]*)"')
-  if file == nil then return nil end
+local function fetched_file_of(file, build)
+  if string.find(file, "/_deps/", 1, true) == nil then return nil end
   file = plan.normalised(file)
   local relative = below(file, build)
   local name = relative ~= nil and fetched_directory_of(relative) or nil
@@ -392,10 +423,38 @@ local function fetched_file_of(line, build)
   return name, file
 end
 
+--- The commands a line is parsed for.
+--- @implNote a command name is case-insensitive and the trace keeps it as the file spells it, so each lines
+--- name is matched and lowered before any line is parsed, which is what keeps a trace of several megabytes cheap.
+local TRACED = { file = true, configure_file = true, project = true, add_custom_target = true, set = true,
+                 unset = true, option = true, cmake_dependent_option = true, list = true, string = true }
+
+--- The variable scope one trace line ran in: its directory, and the call of a function it runs inside, if any.
+--- @implNote `global_frame` counts every frame across directories and `frame` restarts at a directory's own
+--- listfile, so the listfile of a line sits `frame - 1` global frames below it; a function call is the one
+--- frame kind that opens a variable scope, so a macro or an `include` keeps the scope of its caller.
+local function scope_of(state, line, command, file, order)
+  local frame = tonumber(string.match(line, '"frame":(%d+)') or "")
+  local global = tonumber(string.match(line, '"global_frame":(%d+)') or "")
+  if frame == nil or global == nil then return "" end
+  state.calls[global] = { command = command, file = file, order = order }
+  if command == "function" then
+    local defined = string.match(line, '"args":%["([^"]*)"')
+    if defined ~= nil then state.functions[string.lower(defined)] = true end
+  end
+  local listfile = state.calls[global - frame + 1]
+  local scope = directory_of(plan.normalised(listfile ~= nil and listfile.file or file))
+  for depth = global - 1, global - frame + 1, -1 do
+    local call = state.calls[depth]
+    if call ~= nil and state.functions[call.command] then return scope .. "|" .. call.order end
+  end
+  return scope
+end
+
 local function new_state(roots)
-  return { files = {}, projects = {}, sources = {}, custom_targets = {},
-           fetch = { declared = {}, made_available = {}, populated = {}, sets = {}, reads = {}, writes = {},
-                     seen = {} },
+  return { files = {}, projects = {}, sources = {}, custom_targets = {}, calls = {}, functions = {},
+           fetch = { declared = {}, made_available = {}, populated = {}, sets = {}, touches = {}, reads = {},
+                     writes = {}, nested_declared = {}, seen = {} },
            project = plan.normalised(roots.project), build = plan.normalised(roots.build) }
 end
 
@@ -403,10 +462,12 @@ end
 --- winning: `written` holds `{ parts, where, refused, unspellable }` for `file(WRITE)` and
 --- `file(APPEND)`, `configured` holds `{ template, where }` for `configure_file`, and `custom_targets` holds
 --- `{ words, where }` by name for `add_custom_target`, its words after the name as the trace expanded them.
---- `fetch` holds what FetchContent did: `declared` by lowercased name `{ name, args, where }`, `made_available`
---- and `populated` as `{ names, where, order }` in trace order, the project's own `sets` as `{ args, where,
---- order }`, `reads` by fetched name the set of words its own calls spell, and `writes` the build-relative
---- files a fetched project wrote, each with its name.
+--- `fetch` holds what FetchContent did: `declared` by lowercased name `{ name, args, where, order, conflict }`,
+--- `made_available` and `populated` as `{ names, where, order, scope }` in trace order, the project's own
+--- `sets` (`set` and `unset`) as `{ args, unset, where, order, scope }` and `touches` (`option`, `list`,
+--- `string`, `cmake_dependent_option`) as `{ command, args, where, order }`, `reads` by fetched name the set
+--- of words its own calls spell, `writes` the build-relative files a fetched project wrote, each with its
+--- name, and `nested_declared` the names a fetched project declared, each `{ by, order }`.
 --- @param roots `{ project, build, read_dir, read_source }`: the absolute roots, the read's build
 --- directory relative to the project, and a reader of a file relative to the project
 local function scan(trace_text, roots)
@@ -414,13 +475,16 @@ local function scan(trace_text, roots)
   local order = 0
   for line in string.gmatch(trace_text, "[^\n]+") do
     order = order + 1
-    local fetched_name, fetched_file = fetched_file_of(line, state.build)
+    local command = string.lower(string.match(line, '"cmd":"([^"]*)"') or "")
+    local file = string.match(line, '"file":"([^"]*)"') or ""
+    local scope = scope_of(state, line, command, file, order)
+    local fetched_name, fetched_file = fetched_file_of(file, state.build)
     if fetched_name ~= nil then
-      visit_fetched(line, fetched_file, fetched_name, roots, state)
-    elseif is_traced_command(line) then
+      visit_fetched(line, fetched_file, fetched_name, roots, state, command, order)
+    elseif TRACED[command] or FETCH_COMMANDS[command] then
       local entry = daukle.json_parse(line)
       local from_relative = counted_source(entry, state.project, state.build)
-      if from_relative ~= nil then visit(entry, from_relative, roots, state, order) end
+      if from_relative ~= nil then visit(entry, from_relative, roots, state, order, scope) end
     end
   end
   local written, configured = {}, {}
@@ -430,6 +494,25 @@ local function scan(trace_text, roots)
   end
   state.fetch.seen = nil
   return { written = written, configured = configured, custom_targets = state.custom_targets, fetch = state.fetch }
+end
+
+--- The plan's line for each file a fetched project of `names` wrote, read back from the build that ran it.
+--- @implNote compared because a value a fetched project reads only through a file it configures, such as an
+--- `@VAR@` in a template, never shows in its call text, so the variable rule cannot see it.
+--- @param read_built a reader of a file relative to that build, nil for one that is absent
+local function fetched_written_lines(fetch, names, read_built, build_root, project_root)
+  local paths = {}
+  for path, name in pairs(fetch.writes) do
+    if names[name] then paths[#paths + 1] = path end
+  end
+  table.sort(paths)
+  local lines = {}
+  for _, path in ipairs(paths) do
+    local text = read_built(path)
+    lines[#lines + 1] = text == nil and ("fetched-absent " .. path)
+                        or ("fetched-" .. plan_line(path, parts_of(text, build_root, project_root)))
+  end
+  return lines
 end
 
 --- What a configure leaves in a build directory that no compiler reads, by build-relative path.
@@ -443,7 +526,7 @@ local UNREAD = {
   directories = { CMakeFiles = true, CMakeScripts = true, Testing = true },
   files = { ["CMakeCache.txt"] = true, Makefile = true, [".ninja_deps"] = true, [".ninja_log"] = true,
             ["DartConfiguration.tcl"] = true, ["compile_commands.json"] = true },
-  extensions = { cmake = true, pc = true, ninja = true, sln = true, vcxproj = true, filters = true },
+  extensions = { cmake = true, pc = true, ninja = true, sln = true, slnx = true, vcxproj = true, filters = true },
   directory_extensions = { xcodeproj = true },
 }
 
@@ -460,7 +543,6 @@ local function is_unread_directory_name(segment, depth)
          or UNREAD.directory_extensions[string.match(segment, "%.([^.]+)$") or ""] or false
 end
 
---- Whether a directory relative to the build is, or lies in, one of CMake's own.
 local function is_unread_directory(path)
   for depth, segment in ipairs(segments_of(path)) do
     if is_unread_directory_name(segment, depth) then return true end
@@ -468,7 +550,6 @@ local function is_unread_directory(path)
   return false
 end
 
---- Whether a file relative to the build is one no compiler reads.
 local function is_unread_file(path)
   local segments = segments_of(path)
   local name = table.remove(segments)
@@ -508,8 +589,8 @@ local function listings_of(read_dir, directories)
   return listings
 end
 
---- @implNote the generated build fetches that project with the same variables, so it writes the file again;
---- abseil writes `options-pinned.h` into the build root this way.
+--- @implNote the plan compares each such file through `fetched_written_lines`, so a directory holding one, as
+--- abseil's `options-pinned.h` sits in protobuf's build root, needs nothing more from this rule.
 local function is_written_by_a_carried_fetch(writes, path)
   local name = writes.fetch ~= nil and writes.fetch.writes[path] or nil
   return name ~= nil and (writes.carried_fetches or {})[name] == true
@@ -543,17 +624,19 @@ end
 --- file nothing the trace names wrote, else `{}`
 local function directory_state(writes, directory)
   if values.escapes_cmake(directory) or is_unread_directory(directory) then return {} end
-  local paths = {}
+  local paths, unknown = {}, nil
   for _, file in ipairs(writes.listings[directory] or {}) do
     local state = file_state(writes, within(directory, file))
     if state.carried ~= nil then
       paths[#paths + 1] = state.carried
+    elseif state.unknown ~= nil then
+      unknown = unknown or state
     elseif not state.skipped then
       return state
     end
   end
-  return { carried = paths }
+  return unknown or { carried = paths }
 end
 
 return { FILE = FILE, parts_of = parts_of, plan_line = plan_line, scan = scan, listings_of = listings_of,
-         directory_state = directory_state }
+         directory_state = directory_state, fetched_written_lines = fetched_written_lines }

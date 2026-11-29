@@ -405,7 +405,7 @@ module and needs no `[sources]` entry:
 ```toml
 [[toolchains.cmake.fetched]]
 name    = "absl"
-url     = "https://github.com/abseil/abseil-cpp/archive/20250512.1.tar.gz"
+url     = "https://github.com/abseil/abseil-cpp/archive/refs/tags/20250512.1.tar.gz"
 sha256  = "..."
 targets = ["absl::base", "absl::strings"]
 
@@ -416,14 +416,16 @@ targets = ["absl::base", "absl::strings"]
   ABSL_ENABLE_INSTALL = { value = "ON", type = "BOOL" }
 ```
 
-Each entry renders its `cacheVariables` as `set(<name> "<value>" CACHE <type> "" FORCE)`, its
-`variables` as `set(<name> "<value>")`, both sorted by name, then one `FetchContent_Declare(<name> URL
-... URL_HASH SHA256=...)`; after every entry one `FetchContent_MakeAvailable` names them all, so a
-project the fetched one would fetch by the same name takes this declaration. `include(FetchContent)`
-is written once, shared with `dependencies`. `name` is the CMake project name, of letters, digits and
-`_`; `sha256` is required and 64 hex digits, as for `dependencies`; the url may carry
-no CMake metacharacter; a value lands in one quoted argument, so it may hold `;` and a generator
-expression but no quote, backslash, newline or variable reference; and a cache `type` is `BOOL`, `STRING`, `PATH` or `FILEPATH`. A name set in
+Each entry renders, in the order the list gives, as its own `block()`: its `cacheVariables` as
+`set(<name> "<value>" CACHE <type> "" FORCE)`, its `variables` as `set(<name> "<value>")`, both sorted by
+name, one `FetchContent_Declare(<name> URL ... URL_HASH SHA256=...)` and its own
+`FetchContent_MakeAvailable(<name>)`. The block keeps a normal variable from every project target and every
+other entry; a cache variable set with `FORCE` outlives it, as it did in the original. The entries come
+after `dependencies` and before `findPackages`. `include(FetchContent)` is written once, shared with
+`dependencies`. `name` is the CMake project name, of letters, digits, `_`, `-` and `.`; `sha256` is
+required and 64 hex digits, as for `dependencies`; the url may carry no CMake metacharacter; a value
+lands in one quoted argument, so it may hold `;` and a generator expression but no quote, backslash,
+newline or variable reference; and a cache `type` is `BOOL`, `STRING`, `PATH` or `FILEPATH`. A name set in
 both `variables` and `cacheVariables` is refused, because which one the fetched project reads would
 then depend on its policies. `targets` names the targets the fetched project declares, which `links`,
 `publicLinks` and `interfaceLinks` may name, for the reason `findPackages` declares its own: they are

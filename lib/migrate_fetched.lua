@@ -53,7 +53,8 @@ local function github_archive(repository, ref)
   return base .. "refs/tags/" .. ref .. ".tar.gz"
 end
 
---- @return `{ url, sha256 }` with `sha256` nil when the migration has to compute it, or `{ why }`
+--- @return `{ url, sha256, expected, from_git }`, `sha256` set when the declaration pins one and `expected` the
+--- `ALGO=value` it declares otherwise, or `{ why }`
 local function source_of(keywords)
   if keywords.GIT_REPOSITORY ~= nil and keywords.URL ~= nil then
     return { why = "names both a URL and a GIT_REPOSITORY" }
@@ -66,54 +67,141 @@ local function source_of(keywords)
       return { why = string.format('fetches the git repository "%s", which the migration pins only on GitHub,'
                                    .. ' as the archive of a tag or a commit', repository) }
     end
-    return { url = url }
+    return { url = url, from_git = true }
   end
   local urls = keywords.URL or {}
   if #urls ~= 1 then return { why = "names no single URL or GIT_REPOSITORY" } end
-  local algorithm, digest = string.match((keywords.URL_HASH or {})[1] or "", "^(%w+)=(%x+)$")
+  local declared = (keywords.URL_HASH or {})[1]
+  local algorithm, digest = string.match(declared or "", "^(%w+)=(%x+)$")
   if algorithm ~= nil and string.upper(algorithm) == "SHA256" and #digest == 64 then
     return { url = urls[1], sha256 = string.lower(digest) }
   end
-  return { url = urls[1] }
+  if declared ~= nil and algorithm == nil then return { why = 'declares URL_HASH "' .. declared .. '"' } end
+  return { url = urls[1], expected = declared }
 end
 
-local function download_url(url)
-  if not plan.is_absolute(url) then return url end
-  if string.sub(url, 1, 1) == "/" then return "file://" .. url end
-  return "file:///" .. url
+local function base_name_of(url)
+  return string.match((string.gsub(url, "[?#].*$", "")), "([^/]+)$")
 end
 
---- The script that downloads one archive and writes `ok <digest>` or `error <message>` beside itself.
-local function digest_script(url, name)
-  return table.concat({
-    string.format('file(DOWNLOAD "%s" "${CMAKE_CURRENT_LIST_DIR}/%s.archive" STATUS status)', download_url(url), name),
-    "list(GET status 0 code)",
-    "if(code EQUAL 0)",
-    string.format('  file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/%s.archive" digest)', name),
-    string.format('  file(WRITE "${CMAKE_CURRENT_LIST_DIR}/%s.result" "ok ${digest}")', name),
+--- The archive the read's own FetchContent downloaded for a url, relative to the directory `migrate` runs in.
+local function downloaded_by_the_read(directory, wanted)
+  for _, entry in ipairs(daukle.list(directory) or {}) do
+    local path = directory .. "/" .. entry.name
+    if entry.kind == "directory" then
+      local found = downloaded_by_the_read(path, wanted)
+      if found ~= nil then return found end
+    elseif entry.name == wanted then
+      return path
+    end
+  end
+  return nil
+end
+
+--- @implNote the extracted archive is compared with what the read's own configure checked out, its `.git`
+--- left out, so a submodule or an `export-ignore` path GitHub leaves out of the archive blocks by name.
+local function comparison_lines(name, checked_out)
+  local extracted = "${CMAKE_CURRENT_LIST_DIR}/" .. name .. ".extracted"
+  return {
+    string.format('file(REMOVE_RECURSE "%s")', extracted),
+    string.format('file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "%s")', extracted),
+    string.format('file(GLOB top LIST_DIRECTORIES true "%s/*")', extracted),
+    "list(LENGTH top count)",
+    'if(count EQUAL 1 AND IS_DIRECTORY "${top}")',
+    "  set(extracted_root \"${top}\")",
     "else()",
-    "  list(GET status 1 message)",
-    string.format('  file(WRITE "${CMAKE_CURRENT_LIST_DIR}/%s.result" "error ${message}")', name),
+    string.format('  set(extracted_root "%s")', extracted),
     "endif()",
-  }, "\n") .. "\n"
+    'file(GLOB_RECURSE in_archive RELATIVE "${extracted_root}" "${extracted_root}/*")',
+    string.format('file(GLOB_RECURSE in_checkout RELATIVE "%s" "%s/*")', checked_out, checked_out),
+    'list(FILTER in_checkout EXCLUDE REGEX "^\\\\.git(/|$)")',
+    "list(SORT in_archive)",
+    "list(SORT in_checkout)",
+    'if(NOT "${in_archive}" STREQUAL "${in_checkout}")',
+    '  file(WRITE "${result}" "error holds other files than the git checkout the read used")',
+    "  return()",
+    "endif()",
+    "foreach(file IN LISTS in_archive)",
+    '  file(SHA256 "${extracted_root}/${file}" left)',
+    string.format('  file(SHA256 "%s/${file}" right)', checked_out),
+    '  if(NOT left STREQUAL right)',
+    '    file(WRITE "${result}" "error holds a ${file} other than the git checkout the read used")',
+    "    return()",
+    "  endif()",
+    "endforeach()",
+  }
 end
 
---- The SHA-256 of the archive at `url`, downloaded once through the pinned CMake, or nil and why not.
---- @param place `{ cmake, derived }`: the provisioned cmake, and the instance's derived directory relative to
---- the directory `migrate` runs in
-local function downloaded_digest(url, name, place)
-  daukle.write{ path = DIRECTORY .. "/" .. name .. ".cmake", text = digest_script(url, name) }
+--- The script that hashes one archive, downloading it first when the read left none, and writes `ok <digest>`
+--- or `error <message>` beside itself.
+--- @param how `{ name, local_file, download, expected, checked_out }`
+local function digest_script(how)
+  local lines = {
+    string.format('set(result "${CMAKE_CURRENT_LIST_DIR}/%s.result")', how.name),
+    'file(REMOVE "${result}")',
+  }
+  if how.local_file ~= nil then
+    lines[#lines + 1] = string.format('set(archive "%s")', how.local_file)
+  else
+    lines[#lines + 1] = string.format('set(archive "${CMAKE_CURRENT_LIST_DIR}/%s.archive")', how.name)
+    local expected = how.expected ~= nil and string.format(' EXPECTED_HASH "%s"', how.expected) or ""
+    lines[#lines + 1] = string.format('file(DOWNLOAD "%s" "${archive}" STATUS status%s)', how.download, expected)
+    lines[#lines + 1] = "list(GET status 0 code)"
+    lines[#lines + 1] = "if(NOT code EQUAL 0)"
+    lines[#lines + 1] = "  list(GET status 1 message)"
+    lines[#lines + 1] = '  file(WRITE "${result}" "error ${message}")'
+    lines[#lines + 1] = "  return()"
+    lines[#lines + 1] = "endif()"
+  end
+  lines[#lines + 1] = 'if(IS_DIRECTORY "${archive}" OR NOT EXISTS "${archive}")'
+  lines[#lines + 1] = '  file(WRITE "${result}" "error names no file")'
+  lines[#lines + 1] = "  return()"
+  lines[#lines + 1] = "endif()"
+  if how.checked_out ~= nil then
+    for _, line in ipairs(comparison_lines(how.name, how.checked_out)) do lines[#lines + 1] = line end
+  end
+  lines[#lines + 1] = 'file(SHA256 "${archive}" digest)'
+  lines[#lines + 1] = 'file(WRITE "${result}" "ok ${digest}")'
+  return table.concat(lines, "\n") .. "\n"
+end
+
+--- The SHA-256 of the bytes the read fetched, or nil and why not.
+--- @implNote hashed from what the read itself used when it is on disk, a local archive or the one the read's
+--- FetchContent downloaded, so the pin is the read's bytes; otherwise downloaded once, checked against the
+--- declared hash, and for a git source compared with the read's checkout.
+--- @param place `{ cmake, derived, read_dir, build, run_root }`: the provisioned cmake, the instance's derived
+--- directory and the read's build directory relative to the directory `migrate` runs in, the read's absolute
+--- build directory, and the absolute directory `migrate` runs in
+local function pinned_digest(source, key, place)
+  local how = { name = key, expected = source.expected }
+  if plan.is_absolute(source.url) then
+    how.local_file = source.url
+  else
+    how.local_file = downloaded_by_the_read(place.read_dir .. "/_deps/" .. key .. "-subbuild", base_name_of(source.url))
+    how.download = source.url
+    if source.from_git then
+      how.local_file = nil
+      how.checked_out = place.build .. "/_deps/" .. key .. "-src"
+    end
+  end
+  if how.local_file ~= nil and not plan.is_absolute(how.local_file) then
+    how.local_file = place.run_root .. "/" .. how.local_file
+  end
+  daukle.write{ path = DIRECTORY .. "/" .. key .. ".cmake", text = digest_script(how) }
   local directory = place.derived .. "/" .. DIRECTORY
-  daukle.exec(place.cmake, { "-P", directory .. "/" .. name .. ".cmake" }, { cwd = ".", capture = true, check = false })
-  local result = daukle.read(directory .. "/" .. name .. ".result") or ""
+  daukle.exec(place.cmake, { "-P", directory .. "/" .. key .. ".cmake" }, { cwd = ".", capture = true, check = false })
+  local result = plan.read_if_present(directory .. "/" .. key .. ".result") or ""
   local digest = string.match(result, "^ok (%x+)%s*$")
   if digest ~= nil and #digest == 64 then return string.lower(digest) end
-  return nil, string.format('could not be downloaded from "%s" to pin its digest: %s', url,
-                            string.match(result, "^error (.*)$") or "the download wrote no result")
+  return nil, string.format('could not be pinned from "%s": %s', source.url,
+                            string.match(result, "^error (.*)$") or "the digest script wrote no result")
 end
 
---- The variable one `set()` call gives, as `{ name, value, cache_type }`, or nil for one that sets nothing here.
-local function variable_of(args)
+--- One variable `set()` or `unset()` leaves, as `{ name, value, cache_type }` with a nil value for one it
+--- removes, or nil for one that sets nothing in this scope.
+local function variable_of(set)
+  local args = set.args
+  if set.unset then return { name = args[1] } end
   local values_of, cache_type = {}, nil
   for index = 2, #args do
     if args[index] == "PARENT_SCOPE" then return nil end
@@ -123,25 +211,67 @@ local function variable_of(args)
     end
     values_of[#values_of + 1] = args[index]
   end
-  if #values_of == 0 then return nil end
+  if #values_of == 0 then return { name = args[1] } end
   return { name = args[1], value = table.concat(values_of, ";"), cache_type = cache_type }
 end
 
---- The project's own variables the fetched project reads, each as its last `set()` before `order` left it.
+--- The project's own variables the fetched project reads, each as its last `set()` before the call left it.
 --- @implNote a variable is carried when the fetched project's own calls spell its name, as `${NAME}` or a
---- bare word: what they read is what changes its build, and anything this misses the proof reports.
-local function variables_before(fetch, order, reads)
+--- bare word, and it was set in the scope the `FetchContent_MakeAvailable` ran in; anything this misses the
+--- proof reports, through the targets and the files the fetched project writes.
+local function variables_before(fetch, made_available, reads)
   local by_name = {}
   for _, set in ipairs(fetch.sets) do
-    if set.order < order and reads[set.args[1]] then
-      local variable = variable_of(set.args)
+    if set.order < made_available.order and set.scope == made_available.scope and reads[set.args[1]] then
+      local variable = variable_of(set)
       if variable ~= nil then
         variable.where = set.where
-        by_name[variable.name] = variable
+        by_name[variable.name] = variable.value ~= nil and variable or nil
       end
     end
   end
   return by_name
+end
+
+--- Where `string(<mode>)` names the variable it writes, by mode; `last` for the final argument.
+local STRING_OUTPUTS = {
+  APPEND = 2, PREPEND = 2, CONCAT = 2, JSON = 2, TIMESTAMP = 2, UUID = 2, MD5 = 2, SHA1 = 2, SHA224 = 2,
+  SHA256 = 2, SHA384 = 2, SHA512 = 2, SHA3_224 = 2, SHA3_256 = 2, SHA3_384 = 2, SHA3_512 = 2, JOIN = 3,
+  CONFIGURE = 3, TOLOWER = 3, TOUPPER = 3, LENGTH = 3, STRIP = 3, GENEX_STRIP = 3, MAKE_C_IDENTIFIER = 3,
+  HEX = 3, REPLACE = 4, FIND = 4, REPEAT = 4, SUBSTRING = 5, COMPARE = 5, ASCII = "last", RANDOM = "last",
+}
+
+--- The `list(<mode>)` modes that change the list they name rather than writing an output variable last.
+local LIST_CHANGES = {
+  APPEND = true, PREPEND = true, INSERT = true, REMOVE_ITEM = true, REMOVE_AT = true, REMOVE_DUPLICATES = true,
+  POP_BACK = true, POP_FRONT = true, REVERSE = true, SORT = true, FILTER = true, TRANSFORM = true,
+}
+
+local function argument_at(args, position)
+  if position == "last" then return args[#args] end
+  return args[position]
+end
+
+--- The variable a command other than `set` writes.
+local function touched_name(touch)
+  local args = touch.args
+  if touch.command == "option" or touch.command == "cmake_dependent_option" then return args[1] end
+  if touch.command == "list" then return LIST_CHANGES[args[1] or ""] and args[2] or args[#args] end
+  if args[1] == "REGEX" then return args[2] == "REPLACE" and args[5] or args[4] end
+  local position = STRING_OUTPUTS[args[1] or ""]
+  return position ~= nil and argument_at(args, position) or nil
+end
+
+--- Why the project changes a variable the fetched project reads other than by `set`, before the call, or nil.
+local function touched_why(fetch, made_available, reads)
+  for _, touch in ipairs(fetch.touches) do
+    local name = touch.order < made_available.order and touched_name(touch) or nil
+    if name ~= nil and reads[name] then
+      return string.format("is read with %s, which %s changes with %s(), and the migration carries only"
+                           .. " set()", name, touch.where, touch.command), touch.where
+    end
+  end
+  return nil
 end
 
 --- The manifest's `variables` and `cacheVariables` of one fetch, or nil and why one cannot be carried.
@@ -164,6 +294,27 @@ local function manifest_variables(by_name)
   return { variables = next(normal) ~= nil and normal or nil, cacheVariables = next(cache) ~= nil and cache or nil }
 end
 
+--- Why the project's declaration is not the one FetchContent used, or nil.
+local function declaration_why(fetch, key, declared)
+  if declared.conflict ~= nil then
+    return string.format("is declared again at %s with other arguments, and FetchContent keeps the first, which"
+                         .. " a second carried declaration could not tell apart", declared.conflict)
+  end
+  local nested = fetch.nested_declared[key]
+  if nested ~= nil and nested.order < declared.order then
+    return string.format("was declared first by the fetched project %s, whose declaration FetchContent keeps", nested.by)
+  end
+  return nil
+end
+
+local function local_source_why(url, place)
+  if not plan.is_absolute(url) then return nil end
+  if plan.project_relative(url, place.project, place.project) ~= nil then
+    return string.format('reads "%s" from inside the project, which a generated file may not name', url)
+  end
+  return nil
+end
+
 --- One fetch the project made available, as its manifest entry without `targets`, or `{ why, where }`.
 local function carried_of(fetch, key, made_available, place)
   local declared = fetch.declared[key]
@@ -171,6 +322,8 @@ local function carried_of(fetch, key, made_available, place)
     return { where = made_available.where, why = "is made available with no FetchContent_Declare the project's"
              .. " own files run" }
   end
+  local conflict = declaration_why(fetch, key, declared)
+  if conflict ~= nil then return { where = declared.where, why = conflict } end
   local keywords, refused_keyword = keywords_of(declared.args)
   if keywords == nil then
     return { where = declared.where, why = "declares " .. refused_keyword .. ", which daukle/cmake does not carry" }
@@ -181,53 +334,113 @@ local function carried_of(fetch, key, made_available, place)
     return { where = declared.where, why = string.format('fetches "%s", which holds a character daukle/cmake'
                                                          .. ' refuses in a generated file', source.url) }
   end
-  local digest, failed = source.sha256, nil
-  if digest == nil then digest, failed = downloaded_digest(source.url, key, place) end
-  if digest == nil then return { where = declared.where, why = failed } end
-  local variables, refused = manifest_variables(variables_before(fetch, made_available.order, fetch.reads[key] or {}))
+  local inside = local_source_why(source.url, place)
+  if inside ~= nil then return { where = declared.where, why = inside } end
+  local reads = fetch.reads[key] or {}
+  local touched, touched_where = touched_why(fetch, made_available, reads)
+  if touched ~= nil then return { where = touched_where, why = touched } end
+  local variables, refused = manifest_variables(variables_before(fetch, made_available, reads))
   if variables == nil then return { where = declared.where, why = refused } end
+  local digest, failed = source.sha256, nil
+  if digest == nil then digest, failed = pinned_digest(source, key, place) end
+  if digest == nil then return { where = declared.where, why = failed } end
   return { entry = { name = declared.name, url = source.url, sha256 = digest, variables = variables.variables,
-                     cacheVariables = variables.cacheVariables } }
+                     cacheVariables = variables.cacheVariables }, reads = reads }
+end
+
+local function value_in(entry, name)
+  if entry.variables ~= nil and entry.variables[name] ~= nil then return entry.variables[name] end
+  if entry.cacheVariables ~= nil and entry.cacheVariables[name] ~= nil then return entry.cacheVariables[name].value end
+  return nil
+end
+
+--- Why a later fetch would read another value than the original gave it, or nil.
+--- @implNote a cache variable an earlier entry sets with `FORCE` outlives that entry's block, so a later entry
+--- reading the name sees it unless it carries the same name itself.
+local function disagreement_why(earlier, later)
+  for name, variable in pairs(earlier.entry.cacheVariables or {}) do
+    if later.reads[name] and value_in(later.entry, name) ~= variable.value then
+      return string.format("reads %s, which the fetch of %s caches as \"%s\" before it, while the original gave it"
+                           .. " %s", name, earlier.entry.name, variable.value,
+                           value_in(later.entry, name) ~= nil and ('"' .. value_in(later.entry, name) .. '"')
+                           or "no value")
+    end
+  end
+  return nil
+end
+
+local function fetchcontent_blockers(fetch, out)
+  for _, set in ipairs(fetch.sets) do
+    if string.match(set.args[1], "^FETCHCONTENT_") then
+      out[#out + 1] = { construct = "set(" .. set.args[1] .. ")", where = set.where, why = "changes how FetchContent"
+                        .. " fetches, which a carried fetch does not declare", surface = DEPENDENCIES_ROW }
+    end
+  end
+end
+
+local function refuse_disagreements(out, ordered)
+  for later_index, later in ipairs(ordered) do
+    for earlier_index = 1, later_index - 1 do
+      local why = disagreement_why(ordered[earlier_index], later)
+      if why ~= nil and out.carried[later.key] ~= nil then
+        out.carried[later.key] = nil
+        out.refused[later.key] = { where = later.where, why = why }
+      end
+    end
+  end
 end
 
 --- What the read's FetchContent calls amount to: each fetch the project's own files made available, carried or
---- refused, by lowercased name, and a blocker for each `FetchContent_Populate` they ran.
+--- refused, by lowercased name, the carried ones in the order they were made available, and a blocker for each
+--- `FetchContent_Populate` they ran and each `FETCHCONTENT_*` variable they set.
 --- @param fetch the `fetch` field `trace.scan` returned
---- @param place `{ cmake, derived }`, for a digest the declaration does not give
---- @return `{ carried = { [name] = entry }, refused = { [name] = { where, why } }, blockers }`
+--- @param place `{ cmake, derived, read_dir, build, run_root, project }`, for a digest the declaration does not
+--- give and the project root a local url may not lie in
+--- @return `{ carried = { [name] = entry }, order = names, refused = { [name] = { where, why } }, blockers }`
 local function of(fetch, place)
-  local out = { carried = {}, refused = {}, blockers = {} }
+  local out = { carried = {}, order = {}, refused = {}, blockers = {} }
+  local ordered = {}
   for _, made_available in ipairs(fetch.made_available) do
     for _, name in ipairs(made_available.names) do
       local key = string.lower(name)
       if out.carried[key] == nil and out.refused[key] == nil then
         local result = carried_of(fetch, key, made_available, place)
-        if result.entry ~= nil then out.carried[key] = result.entry else out.refused[key] = result end
+        if result.entry ~= nil then
+          out.carried[key] = result.entry
+          out.order[#out.order + 1] = key
+          ordered[#ordered + 1] = { key = key, entry = result.entry, reads = result.reads,
+                                    where = made_available.where }
+        else
+          out.refused[key] = result
+        end
       end
     end
   end
+  refuse_disagreements(out, ordered)
   for _, populated in ipairs(fetch.populated) do
     out.blockers[#out.blockers + 1] = { construct = "FetchContent_Populate(" .. table.concat(populated.names, " ") .. ")",
                                         where = populated.where, why = "populates a project by hand, which"
                                         .. " daukle/cmake does not declare", surface = DEPENDENCIES_ROW }
   end
+  if #fetch.made_available > 0 then fetchcontent_blockers(fetch, out.blockers) end
   return out
 end
 
---- The `fetched` entries of the manifest, each listing the targets the translation links, sorted by name.
+--- The `fetched` entries of the manifest in the order the project made them available, each listing the
+--- targets the translation links, sorted by name.
 --- @param linked `{ [name] = { [target] = true } }`, from the translation
-local function manifest_entries(carried, linked)
-  local keys = {}
-  for key in pairs(carried) do keys[#keys + 1] = key end
-  table.sort(keys)
+local function manifest_entries(fetched, linked)
   local entries = {}
-  for _, key in ipairs(keys) do
-    local entry, targets = {}, {}
-    for field, value in pairs(carried[key]) do entry[field] = value end
-    for target in pairs(linked[key] or {}) do targets[#targets + 1] = target end
-    table.sort(targets)
-    if #targets > 0 then entry.targets = targets end
-    entries[#entries + 1] = entry
+  for _, key in ipairs(fetched.order) do
+    local carried = fetched.carried[key]
+    if carried ~= nil then
+      local entry, targets = {}, {}
+      for field, value in pairs(carried) do entry[field] = value end
+      for target in pairs(linked[key] or {}) do targets[#targets + 1] = target end
+      table.sort(targets)
+      if #targets > 0 then entry.targets = targets end
+      entries[#entries + 1] = entry
+    end
   end
   return entries
 end

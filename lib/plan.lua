@@ -39,9 +39,15 @@ end
 --- directories, whether it is the populated source (`src`) or the binary directory (`build`), and the path
 --- below that directory, else nil.
 local function fetched_place_of(relative_to_build)
-  local name, place, rest = string.match(relative_to_build, "^_deps/([^/]+)%-(%a+)/?(.*)$")
-  if name == nil or (place ~= "src" and place ~= "build") then return nil end
-  return name, place, rest
+  local directory = string.match(relative_to_build, "^_deps/([^/]+)")
+  if directory == nil then return nil end
+  local rest = string.sub(relative_to_build, #"_deps/" + #directory + 1)
+  if rest ~= "" and string.sub(rest, 1, 1) ~= "/" then return nil end
+  for _, place in ipairs({ "src", "build" }) do
+    local name = string.match(directory, "^(.+)%-" .. place .. "$")
+    if name ~= nil then return name, place, string.sub(rest, 2) end
+  end
+  return nil
 end
 
 local FETCHED_PREFIXES = { src = "fetched:", build = "fetched-build:" }
@@ -72,7 +78,6 @@ local function name_of_id(id)
   return (string.gsub(id, "::@[%x]+$", ""))
 end
 
---- The FetchContent name of the fetched project that declared a target, else nil.
 local function fetched_name_of(target, reply)
   local source = target.paths ~= nil and target.paths.source or nil
   if source == nil then return nil end
@@ -289,6 +294,16 @@ local function text(reply, project_root, test_lines, written_lines, run_lines)
   return table.concat(blocks, "\n\n") .. "\n"
 end
 
+--- A file's text, or nil when no file is at the path.
+--- @implNote `daukle.read` raises on a missing file and a plugin has no `pcall`, so the parent is listed first.
+local function read_if_present(path)
+  local parent, name = string.match(path, "^(.*)/([^/]+)$")
+  for _, entry in ipairs(daukle.list(parent or ".") or {}) do
+    if entry.name == (name or path) and entry.kind ~= "directory" then return daukle.read(path) end
+  end
+  return nil
+end
+
 --- A path the reply gives, relative to the build directory, or nil when it lies outside it.
 local function build_relative(path, base, build_root)
   return below(absolute(path, base), normalised(build_root))
@@ -301,7 +316,7 @@ end
 
 return { FILE = FILE, text = text, is_absolute = is_absolute, normalised = normalised,
          project_relative = project_relative,
-         build_relative = build_relative, fetched_place_of = fetched_place_of, fetched_name_of = fetched_name_of,
+         build_relative = build_relative, read_if_present = read_if_present, fetched_place_of = fetched_place_of, fetched_name_of = fetched_name_of,
          name_of_id = name_of_id, is_project_interface = is_project_interface, is_listed = is_listed,
          dependency_names = dependency_names, flattened_links = flattened_links,
          is_dashboard_target = is_dashboard_target, object_library_of = object_library_of }

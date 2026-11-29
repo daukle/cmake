@@ -125,7 +125,9 @@ local function read(context, provision)
   local reply = file_api.read_reply(read_dir_in_project, BUILD_TYPE)
   local root = instance_root_of(reply)
   local writes = writes_of(context, reply, root, read_dir_in_project)
-  local fetched = migrate_fetched.of(writes.fetch, { cmake = cmake, derived = derived_of(context) })
+  local fetched = migrate_fetched.of(writes.fetch, {
+    cmake = cmake, derived = derived_of(context), read_dir = read_dir_in_project, build = plan.normalised(reply.build_root),
+    run_root = plan.normalised(reply.source_root .. "/" .. climb_of(context.dir)), project = plan.normalised(root) })
   writes.carried_fetches = migrate_fetched.carried_names(fetched)
   local listed = tests_of(cmake, provision(context, CMAKE_VERSION, "ctest"), READ_DIR, BUILD_TYPE)
   local tests, test_blockers = migrate_tests.of(listed, reply, root)
@@ -143,10 +145,19 @@ local function written_lines(read, written_files)
   return lines
 end
 
+--- The plan's line for each file a carried fetch wrote, read back from what the configure wrote.
+local function fetched_lines(read)
+  local function read_built(path) return plan.read_if_present(read.read_dir .. "/" .. path) end
+  return trace.fetched_written_lines(read.writes.fetch, migrate_fetched.carried_names(read.fetched), read_built,
+                                     read.reply.build_root, read.root)
+end
+
 --- Writes the old side of the proof's plan, once the translation has said which files it carries.
 local function write_plan(read, written_files)
+  local written = written_lines(read, written_files)
+  for _, line in ipairs(fetched_lines(read)) do written[#written + 1] = line end
   daukle.write{ path = READ_DIR .. "/" .. plan.FILE,
-                text = plan.text(read.reply, read.root, plan_lines(read.tests), written_lines(read, written_files),
+                text = plan.text(read.reply, read.root, plan_lines(read.tests), written,
                                  migrate_run_targets.plan_lines(read.run_targets.carried)) }
 end
 

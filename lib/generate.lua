@@ -224,22 +224,24 @@ local function render(spec)
     put("")
   end
 
-  --- @implNote every project is declared before any is made available, as FetchContent asks, so a fetched
-  --- project that fetches another by the same name takes this declaration rather than its own.
+  --- @implNote each entry in its own `block()`, so its normal variables reach no project target and no other
+  --- entry; a `FORCE`d cache variable outlives the block, as it outlived the original's call. Every entry is
+  --- made available before any `find_package`, which a project that found a package first does not match:
+  --- a difference that makes reaches the proof through the targets it changes.
   local function put_fetched()
-    local names = {}
     for _, entry in ipairs(spec.fetched) do
+      put("block()")
       for _, variable in ipairs(entry.cacheVariables) do
-        put(string.format('set(%s "%s" CACHE %s "" FORCE)', variable.name, variable.value, variable.type))
+        put(string.format('  set(%s "%s" CACHE %s "" FORCE)', variable.name, variable.value, variable.type))
       end
       for _, variable in ipairs(entry.variables) do
-        put(string.format('set(%s "%s")', variable.name, variable.value))
+        put(string.format('  set(%s "%s")', variable.name, variable.value))
       end
-      put(string.format('FetchContent_Declare(%s URL "%s" URL_HASH "SHA256=%s")', entry.name, entry.url,
+      put(string.format('  FetchContent_Declare(%s URL "%s" URL_HASH "SHA256=%s")', entry.name, entry.url,
                         entry.sha256))
-      names[#names + 1] = entry.name
+      put(string.format("  FetchContent_MakeAvailable(%s)", entry.name))
+      put("endblock()")
     end
-    put(string.format("FetchContent_MakeAvailable(%s)", table.concat(names, " ")))
   end
 
   local function put_include_groups(target_name, system, groups)

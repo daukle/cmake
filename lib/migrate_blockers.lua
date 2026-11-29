@@ -38,9 +38,9 @@ local function where_of(target, reply, root)
 end
 
 local function is_fetched(target, reply)
-  local source = target.paths ~= nil and target.paths.source or ""
-  local full = plan.normalised(reply.source_root .. "/" .. source)
-  return string.find(full, "/_deps/", 1, true) ~= nil
+  local source = target.paths ~= nil and target.paths.source or nil
+  local in_build = source ~= nil and plan.build_relative(source, reply.source_root, reply.build_root) or nil
+  return in_build ~= nil and string.sub(in_build, 1, 6) == "_deps/"
 end
 
 --- What blocks a target FetchContent produced, or nil when the migration carries the fetch that made it.
