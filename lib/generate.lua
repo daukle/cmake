@@ -50,13 +50,14 @@ local PROJECT_ROOT_VARIABLE = "DAUKLE_PROJECT_ROOT"
 local ROOT_WORDS = { build = '"${CMAKE_BINARY_DIR}"', project = '"${' .. PROJECT_ROOT_VARIABLE .. '}"' }
 
 --- @implNote the level is the first whose closing bracket ends the text and not earlier, and CMake
---- drops a newline directly after the opening bracket, so a text beginning with one gets a second.
+--- drops a newline or a `\r\n` directly after the opening bracket, so a text beginning with either gets a
+--- newline before it.
 local function bracket_argument(text)
   local level = ""
   while string.find(text .. "]" .. level .. "]", "]" .. level .. "]", 1, true) ~= #text + 1 do
     level = level .. "="
   end
-  local lead = string.sub(text, 1, 1) == "\n" and "\n" or ""
+  local lead = string.find(text, "^[\r\n]") ~= nil and "\n" or ""
   return "[" .. level .. "[" .. lead .. text .. "]" .. level .. "]"
 end
 

@@ -215,6 +215,7 @@ local function project_relative(path, base, project_root)
   return below(absolute(path, base), normalised(project_root))
 end
 
-return { FILE = FILE, text = text, normalised = normalised, project_relative = project_relative, build_relative = build_relative,
+return { FILE = FILE, text = text, normalised = normalised, project_relative = project_relative,
+         build_relative = build_relative,
          name_of_id = name_of_id, is_project_interface = is_project_interface, is_listed = is_listed,
          is_dashboard_target = is_dashboard_target, object_library_of = object_library_of }

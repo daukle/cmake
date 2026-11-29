@@ -1,0 +1,1 @@
+writes the value of ${rev}, which the migration cannot tell from a host check or a program's output

@@ -89,7 +89,6 @@ local function checked_build_path(path, key, plural, singular, advice)
   return path
 end
 
---- Whether a value is `{ build = "..." }` and nothing else.
 local function is_build_table(value)
   if type(value) ~= "table" or type(value.build) ~= "string" then return false end
   for key in pairs(value) do

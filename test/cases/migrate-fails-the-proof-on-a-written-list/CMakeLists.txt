@@ -1,6 +1,0 @@
-cmake_minimum_required(VERSION 3.20)
-project(listed LANGUAGES C)
-set(WORDS "first;second")
-file(WRITE ${CMAKE_BINARY_DIR}/include/words.h "#define WORDS \"" ${WORDS} "\"\n")
-add_executable(app main.c)
-target_include_directories(app PRIVATE ${CMAKE_BINARY_DIR}/include)

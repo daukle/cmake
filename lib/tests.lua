@@ -39,22 +39,23 @@ end
 local ROOT_WORKING_DIRECTORY_ADVICE = "the default working directory of ctest, so omit it"
 local ROOT_ARGUMENT_ADVICE = "no path in the build, so name something in it"
 
-local function is_build_directory(value)
-  return type(value) == "table" and type(value.build) == "string"
+local function other_key_of(value)
+  for key in pairs(value) do
+    if key ~= "build" then return key end
+  end
+  return nil
 end
 
 local function checked_working_directory(value, at)
   if value == nil then return nil end
   local key = at .. ".workingDirectory"
-  if is_build_directory(value) then
-    for other in pairs(value) do
-      if other ~= "build" then
-        error(string.format('%s is a directory as a string or { build = "..." } and nothing else,'
-                            .. ' and it holds "%s"', key, tostring(other)), 0)
-      end
-    end
+  if type(value) == "table" and type(value.build) == "string" and not values.is_build_table(value) then
+    error(string.format('%s is a directory as a string or { build = "..." } and nothing else,'
+                        .. ' and it holds "%s"', key, tostring(other_key_of(value))), 0)
+  end
+  if values.is_build_table(value) then
     return { build = values.checked_build_path(value.build, key, "directories", "directory",
-                                           ROOT_WORKING_DIRECTORY_ADVICE) }
+                                               ROOT_WORKING_DIRECTORY_ADVICE) }
   end
   if type(value) ~= "string" then
     error(string.format('%s must be a directory as a string or { build = "..." }, not a %s', key,

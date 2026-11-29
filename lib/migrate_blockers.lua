@@ -81,6 +81,10 @@ local function build_include_blocker(target, where, include, directory, writes)
   if state.configured ~= nil then
     return blocker(target.name, state.configured.where, configured_why(what, state.configured), LOGIC_ROW)
   end
+  if state.blocked ~= nil then
+    return blocker(target.name, state.blocked.where, string.format('%s, and "%s" %s', what, state.blocked.path,
+                   state.blocked.why), LOGIC_ROW)
+  end
   return blocker(target.name, where, what .. ", a directory of the build holding files the migration"
                  .. " does not carry", LOGIC_ROW)
 end
