@@ -31,6 +31,7 @@ local plan = daukle.require("lib/plan")
 local migrator = daukle.require("lib/migrator")
 local migrate_read = daukle.require("lib/migrate_read")
 local migrate_tests = daukle.require("lib/migrate_tests")
+local trace = daukle.require("lib/trace")
 
 daukle.toolchain{
   name = "cmake",
@@ -315,6 +316,11 @@ daukle.task{
     local listed = migrate_read.tests_of(provision_cmake(context, spec),
                                          provision_cmake_program(context, spec, "ctest"), BUILD_DIR, spec.buildType)
     local tests = migrate_tests.of(listed, reply, root)
-    daukle.write{ path = plan.FILE, text = plan.text(reply, root, migrate_read.plan_lines(tests)) }
+    local written = {}
+    for _, file in ipairs(spec.writtenFiles) do
+      local text = daukle.read(derived .. "/" .. BUILD_DIR .. "/" .. file.path)
+      written[#written + 1] = trace.plan_line(file.path, trace.parts_of(text, reply.build_root, root))
+    end
+    daukle.write{ path = plan.FILE, text = plan.text(reply, root, migrate_read.plan_lines(tests), written) }
   end,
 }

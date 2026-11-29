@@ -11,10 +11,8 @@ local DEFAULT_SOURCES = {
 --- The usage requirements, each a private key with a `public*` and an `interface*` form that
 --- reach the target's consumers, and the reader that checks its values.
 local REQUIREMENT_FAMILIES = {
-  { key = "includes", read = function(value, at)
-      return values.path_list(value, at, "directories", "directory") end },
-  { key = "systemIncludes", read = function(value, at)
-      return values.path_list(value, at, "directories", "directory") end },
+  { key = "includes", read = values.include_list },
+  { key = "systemIncludes", read = values.include_list },
   { key = "defines", read = function(value, at) return values.define_list(value, at) end },
   { key = "links", read = function(value, at)
       return values.cmake_text_list(value, at, "target names", "target name") or {} end },
@@ -36,7 +34,7 @@ local KNOWN_KEYS = {
   buildType = true, generator = true, configureArgs = true, buildArgs = true, runArgs = true,
   dependencies = true, compiler = true, targets = true, default = true, systemLinks = true,
   libraryType = true, extensions = true, outputName = true, tests = true, testArgs = true,
-  findPackages = true, minimumRequired = true, dashboard = true,
+  findPackages = true, minimumRequired = true, dashboard = true, writtenFiles = true,
 }
 
 --- A library target's `libraryType`, as the `add_library` keyword it renders. Without one the

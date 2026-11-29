@@ -1,0 +1,28 @@
+schema = 1
+project = "example/app"
+version = "1.0.0"
+
+[modules]
+
+[plugins]
+cmake = "./plugins/cmake"
+
+[toolchains.cmake]
+version = "4.4"
+
+  [[toolchains.cmake.targets]]
+  name           = "app"
+  includes       = ["include", { build = "include" }]
+  systemIncludes = [{ build = "vendor/include" }]
+
+  [[toolchains.cmake.writtenFiles]]
+  path = "include/info.h"
+  text = ['#define DATA "', { root = "build" }, '/data"', "\n", '#define ROOT "', { root = "project" }, '"', "\n"]
+
+  [[toolchains.cmake.writtenFiles]]
+  path = "vendor/include/brackets.txt"
+  text = "\nholds ]] and ]=] inside\n"
+
+  [[toolchains.cmake.writtenFiles]]
+  path = "empty.txt"
+  text = ""

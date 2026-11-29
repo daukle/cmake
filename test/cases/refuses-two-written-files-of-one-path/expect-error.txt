@@ -1,0 +1,1 @@
+writtenFiles[1] and writtenFiles[2] both write "info.txt"

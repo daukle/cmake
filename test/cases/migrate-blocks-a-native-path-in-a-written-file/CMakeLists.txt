@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(native LANGUAGES C)
+file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}/data" native)
+file(WRITE ${CMAKE_BINARY_DIR}/include/info.h "#define INFO_DIR \"${native}\"\n")
+add_executable(app main.c)
+target_include_directories(app PRIVATE ${CMAKE_BINARY_DIR}/include)
