@@ -465,11 +465,6 @@ local function add_directory_call(settings, call, place)
   return nil
 end
 
---- The directory settings in force where the project made the fetch available, as the entry's `directory`, nil
---- when there are none, or nil, why one cannot be carried and where.
---- @implNote a call counts when it ran before the make-available in its directory or an ancestor: an ancestor's
---- call that ran before it ran before the directory was added, and a directory's settings are not scoped by a
---- function or a `block()`.
 local function includes_first_set(fetch, made_available)
   for _, set in ipairs(fetch.sets) do
     if set.args[1] == "CMAKE_INCLUDE_DIRECTORIES_BEFORE" and not set.unset and set.order < made_available.order
@@ -481,11 +476,26 @@ local function includes_first_set(fetch, made_available)
   return nil
 end
 
+--- A word of the fetched project's own `add_definitions` calls that CMake keeps as a flag, else nil.
+local function own_define_flag(fetch, key)
+  for _, word in ipairs(fetch.own_definitions[key] or {}) do
+    if definition_of_flag(word) == nil then return word end
+  end
+  return nil
+end
+
+--- The directory settings in force where the project made the fetch available, as the entry's `directory`, nil
+--- when there are none, or nil, why one cannot be carried and where.
+--- @implNote a call counts when it ran before the make-available in its directory or an ancestor: an ancestor's
+--- call that ran before it ran before the directory was added, and a directory's settings are not scoped by a
+--- function or a `block()`.
 --- @implNote an `add_definitions` word that is not a definition goes in front of every compile option, because CMake
 --- writes a directory's define flags right after `CMAKE_<LANG>_FLAGS` and ahead of its `COMPILE_OPTIONS`: measured
 --- with MSVC, `add_compile_options(/W3)`, `add_definitions(/GR- -DX=1)`, `add_compile_options(/Zc:wchar_t)` compile
---- with `-MD /GR-`, then `/W3`, then `/Zc:wchar_t`.
-local function directory_settings_of(fetch, made_available, place)
+--- with `-MD /GR-`, then `/W3`, then `/Zc:wchar_t`. A fetched project's own such word stays among its define flags
+--- and so would come before the inherited ones, which the generated build passes as compile options, so the two
+--- together block.
+local function directory_settings_of(fetch, key, made_available, place)
   local settings = { includes = {}, defineFlags = {}, compileOptions = {}, defines = {}, linkOptions = {},
                      include_wheres = {} }
   local ordering = includes_first_set(fetch, made_available)
@@ -495,10 +505,19 @@ local function directory_settings_of(fetch, made_available, place)
   end
   for _, call in ipairs(fetch.directory_calls) do
     if call.order < made_available.order and inherits_from(fetch.parents, made_available.directory, call.directory) then
+      local flags = #settings.defineFlags
       local why = add_directory_call(settings, call, place)
       if why ~= nil then return nil, why, call.where end
+      settings.flag_where = settings.flag_where or (#settings.defineFlags > flags and call.where or nil)
     end
   end
+  local own_flag = #settings.defineFlags > 0 and own_define_flag(fetch, key) or nil
+  if own_flag ~= nil then
+    return nil, string.format('inherits the define flag "%s" from %s, and its own add_definitions(%s) would come'
+                              .. " before it in CMake and after it in the generated build", settings.defineFlags[1],
+                              settings.flag_where, own_flag), settings.flag_where
+  end
+  settings.flag_where = nil
   local options = settings.defineFlags
   for _, option in ipairs(settings.compileOptions) do options[#options + 1] = option end
   settings.compileOptions, settings.defineFlags = options, {}
@@ -559,7 +578,8 @@ local function carried_of(fetch, key, made_available, place)
   if touched ~= nil then return { where = touched_where, why = touched } end
   local variables, refused = manifest_variables(variables_before(fetch, made_available, reads))
   if variables == nil then return { where = declared.where, why = refused } end
-  local directory, directory_why, directory_where, include_wheres = directory_settings_of(fetch, made_available, place)
+  local directory, directory_why, directory_where, include_wheres = directory_settings_of(fetch, key, made_available,
+                                                                                         place)
   if directory_why ~= nil then return { where = directory_where, why = directory_why } end
   local digest, failed = source.sha256, nil
   if digest == nil then digest, failed = pinned_digest(source, key, place) end

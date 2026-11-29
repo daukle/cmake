@@ -187,8 +187,9 @@ end
 
 --- @implNote `cmake:configure` writes the trace `cmake:plan` reads, not the plan's own configure, because a fetched
 --- project may write a file only when it is missing or differs, as abseil's `options-pinned.h` is: a configure
---- that runs again skips the call, and the trace would no longer name the file. The proof's new build is
---- configured first by `cmake:configure` in a fresh directory, as the migration's read is.
+--- that runs again skips the call, and the trace would no longer name the file. Where the build directory is
+--- reused, as a second `daukle migrate` reuses it, the file goes unnamed on the new side only, so the proof fails
+--- and never passes on it.
 daukle.task{
   name = "cmake:configure",
   run = function(context)
@@ -335,7 +336,6 @@ if not a_target_owns_the_test_task then
     end,
   }))
 end
-
 
 local function scanned_trace(reply, root, derived)
   return trace.scan(daukle.read(derived .. "/" .. TRACE),

@@ -325,7 +325,7 @@ end
 --- The target properties a target entry carries from the trace rather than the file API, which reports only the
 --- flags they become on the compilers that have them.
 local CARRIED_TARGET_PROPERTIES = { C_VISIBILITY_PRESET = true, CXX_VISIBILITY_PRESET = true,
-                                    VISIBILITY_INLINES_HIDDEN = true }
+                                    VISIBILITY_INLINES_HIDDEN = true, PREFIX = true, SUFFIX = true }
 
 local function record_target_property(state, targets, name, value, where)
   if not CARRIED_TARGET_PROPERTIES[name] then return end
@@ -462,6 +462,11 @@ local function visit_fetched(line, file, name, roots, state, command, order, lis
     local variable = string.match(line, '"args":%["([^"]*)"')
     state.fetch.parent_sets[name] = state.fetch.parent_sets[name] or {}
     if variable ~= nil then state.fetch.parent_sets[name][variable] = true end
+  elseif command == "add_definitions" then
+    state.fetch.own_definitions[name] = state.fetch.own_definitions[name] or {}
+    for _, word in ipairs(daukle.json_parse(line).args or {}) do
+      table.insert(state.fetch.own_definitions[name], word)
+    end
   elseif command == "fetchcontent_declare" then
     local declared = string.lower(string.match(line, '"args":%["([^"]*)"') or "")
     if declared ~= "" and state.fetch.nested_declared[declared] == nil then
@@ -484,8 +489,8 @@ end
 --- command is matched and lowered before the line is parsed, which is what keeps a trace of several megabytes
 --- cheap.
 local TRACED = { file = true, configure_file = true, project = true, add_custom_target = true, set = true,
-                 unset = true, option = true, cmake_dependent_option = true, list = true, string = true }
-TRACED.add_subdirectory, TRACED.set_target_properties, TRACED.set_property = true, true, true
+                 unset = true, option = true, cmake_dependent_option = true, list = true, string = true,
+                 add_subdirectory = true, set_target_properties = true, set_property = true }
 for command in pairs(DIRECTORY_COMMANDS) do TRACED[command] = true end
 
 local function track_block(state, command, global, order)
@@ -532,7 +537,7 @@ local function new_state(roots)
            target_properties = {},
            fetch = { declared = {}, made_available = {}, populated = {}, sets = {}, touches = {}, reads = {},
                      writes = {}, nested_declared = {}, parent_sets = {}, directory_calls = {}, parents = {},
-                     seen = {} },
+                     own_definitions = {}, seen = {} },
            project = plan.normalised(roots.project), build = plan.normalised(roots.build) }
 end
 
@@ -542,17 +547,16 @@ end
 --- `{ words, where }` by name for `add_custom_target`, its words after the name as the trace expanded them, and
 --- `target_properties` holds each target's `CARRIED_TARGET_PROPERTIES` as `{ value, where }` by property name, the
 --- last call winning.
---- `fetch` holds what FetchContent did: `declared` by lowercased name `{ name, args, where, order, conflict }`,
---- `made_available` and `populated` as `{ names, where, order, scope, directory }` in trace order, the
---- project's own `directory_calls` (`include_directories`, `add_compile_options`, `add_definitions` and the
---- other commands of `DIRECTORY_COMMANDS`) as `{ command, args, where, order, directory }`, `parents` the
---- directory each of the project's own `add_subdirectory` calls added from, by the added source directory, the
---- project's own
---- `sets` (`set` and `unset`) as `{ args, unset, where, order, scope, directory }` and `touches` (`option`, `list`,
---- `string`, `cmake_dependent_option`) as `{ command, args, where, order }`, `reads` by fetched name the set
---- of words its own calls spell, `writes` the build-relative files a fetched project wrote, each with its
---- name, `nested_declared` the names a fetched project declared, each `{ by, order }`, and `parent_sets` by
---- fetched name the variables its own calls set with `PARENT_SCOPE`.
+--- `fetch` holds what FetchContent did: `declared` by lowercased name `{ name, args, where, order, conflict }`;
+--- `made_available` and `populated` as `{ names, where, order, scope, directory }` in trace order; the project's
+--- own `directory_calls` (the commands of `DIRECTORY_COMMANDS`) as `{ command, args, where, order, directory }`;
+--- `parents`, by each source directory the project's own `add_subdirectory` added, the directory that added it;
+--- the project's own `sets` (`set` and `unset`) as `{ args, unset, where, order, scope, directory }` and
+--- `touches` (`option`, `list`, `string`, `cmake_dependent_option`) as `{ command, args, where, order }`; and,
+--- by fetched name, `reads` the set of words its own calls spell, `own_definitions` the words its own
+--- `add_definitions` calls pass and `parent_sets` the variables its own calls set with `PARENT_SCOPE`; `writes`
+--- the build-relative files a fetched project wrote, each with its name; and `nested_declared` the names a
+--- fetched project declared, each `{ by, order }`.
 --- @param roots `{ project, build, read_dir, read_source }`: the absolute roots, the read's build
 --- directory relative to the project, and a reader of a file relative to the project
 local function scan(trace_text, roots)

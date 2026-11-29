@@ -283,6 +283,22 @@ local function utility_blocker(target, where, run_targets)
 end
 
 --- What blocks a target's visibility properties: a preset daukle/cmake does not write, or two that differ.
+local LANGUAGE_PRESETS = { C = "C_VISIBILITY_PRESET", CXX = "CXX_VISIBILITY_PRESET" }
+
+--- @implNote a manifest's `visibility` sets the preset of every language the project has, so a target that leaves
+--- out the preset of a language it compiles would gain flags for it.
+local function unset_language_blockers(target, properties, set, out)
+  for _, group in ipairs(target.compileGroups or {}) do
+    local name = LANGUAGE_PRESETS[group.language or ""]
+    if name ~= nil and properties[name] == nil then
+      out[#out + 1] = blocker(target.name, set.where, string.format("compiles %s without a %s while it sets %s,"
+                              .. " and a daukle/cmake target's visibility is every language's", group.language,
+                              name, set.name), REQUIREMENTS_ROW)
+      return
+    end
+  end
+end
+
 local function visibility_blockers(target, writes, out)
   local properties = (writes.target_properties or {})[target.name] or {}
   local seen = nil
@@ -296,7 +312,20 @@ local function visibility_blockers(target, writes, out)
                               .. ' daukle/cmake target has one visibility', seen.name, seen.value, name,
                               property.value), REQUIREMENTS_ROW)
     elseif property ~= nil then
-      seen = { name = name, value = property.value }
+      seen = seen or { name = name, value = property.value, where = property.where }
+    end
+  end
+  if seen ~= nil then unset_language_blockers(target, properties, seen, out) end
+end
+
+--- @implNote the translation names the file by `outputName` alone and lets CMake add the platform's own prefix
+--- and suffix, which a target's `PREFIX` or `SUFFIX` replaces differently per platform.
+local function affix_blockers(target, writes, out)
+  local properties = (writes.target_properties or {})[target.name] or {}
+  for _, name in ipairs({ "PREFIX", "SUFFIX" }) do
+    if properties[name] ~= nil then
+      out[#out + 1] = blocker(target.name, properties[name].where, string.format("sets %s, which daukle/cmake does"
+                              .. " not carry", name), TARGETS_ROW)
     end
   end
 end
@@ -330,6 +359,7 @@ local function target_blockers(target, reply, root, translated_entry, writes, ru
   end
   source_blockers(target, where, reply, root, writes, out)
   visibility_blockers(target, writes, out)
+  affix_blockers(target, writes, out)
   include_blockers(target, where, reply, root, writes, out)
   imported_link_blockers(target, where, reply, out)
   added_dependency_blockers(target, where, reply, out)

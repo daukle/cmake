@@ -61,20 +61,22 @@ end
 
 --- @implNote CMake puts the platform's `lib` in front of whatever `outputName` says, so a name carried with it, as
 --- one a `DEBUG_POSTFIX` or an `OUTPUT_NAME` changed is, would come out as `liblib...`. A library's file on a
---- platform whose libraries end in `.a`, `.so` or `.dylib` always starts with that `lib`; one ending in `.lib` or
---- `.dll` never gets it, so a `lib` there is the project's own.
-local function has_the_platform_prefix(target)
+--- platform whose libraries end in `.a`, `.so` or `.dylib` starts with that `lib` unless the target sets its own
+--- `PREFIX`, which `migrate_blockers` refuses; a MinGW `libfoo.dll` of a target `foo` takes it too, so a name of
+--- `lib` and the target's own is stripped whatever the file ends in.
+local function has_the_platform_prefix(target, base, properties)
+  if KINDS[target.type].kind ~= "library" or properties.PREFIX ~= nil then return false end
+  if string.sub(base, 1, #target.name + 3) == "lib" .. target.name then return true end
   local name = target.nameOnDisk
-  if KINDS[target.type].kind ~= "library" or string.match(name, "^lib") == nil then return false end
+  if string.match(name, "^lib") == nil then return false end
   return string.match(name, "%.a$") ~= nil or string.match(name, "%.so$") ~= nil or string.match(name, "%.dylib$") ~= nil
 end
 
-local function output_name_of(target)
+local function output_name_of(target, properties)
   local base = target.nameOnDisk
   if base == nil then return nil end
-  local prefixed = has_the_platform_prefix(target)
   for _, extension in ipairs(OUTPUT_EXTENSIONS) do base = string.gsub(base, extension, "") end
-  if prefixed then base = string.sub(base, 4) end
+  if has_the_platform_prefix(target, base, properties) then base = string.sub(base, 4) end
   if base == target.name then return nil end
   return base
 end
@@ -327,7 +329,7 @@ local function target_entry(target, reply, root, configuration, imported, of_bot
     defines = nonempty(defines_of(group, reply, root)),
     standard = standard_of(group),
     extensions = extensions_of(group),
-    outputName = output_name_of(target),
+    outputName = output_name_of(target, properties),
     visibility = visibility_of(properties),
     inlinesHidden = inlines_hidden_of(properties),
     links = nonempty(links),

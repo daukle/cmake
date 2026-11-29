@@ -1,0 +1,1 @@
+CMakeLists.txt:4: libcore: sets PREFIX, which daukle/cmake does not carry
