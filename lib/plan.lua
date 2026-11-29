@@ -1,7 +1,7 @@
 local FILE = "plan.txt"
 
 local function is_absolute(path)
-  return string.match(path, "^/") ~= nil or string.match(path, "^%a:") ~= nil
+  return string.match(path, "^/") ~= nil or string.match(path, "^%a:[/\\]") ~= nil
 end
 
 --- @implNote both sides of a proof must spell one file one way, and CMake reports a path through
@@ -117,12 +117,38 @@ local function group_lines(group, roots)
   return lines
 end
 
+local function link_key(link)
+  return link.id ~= nil and ("id " .. link.id) or ("fragment " .. tostring(link.fragment))
+end
+
+local function flatten_into(reply, links, out, seen)
+  for _, link in ipairs(links or {}) do
+    local name = link.id ~= nil and name_of_id(link.id) or nil
+    if not seen[link_key(link)] then
+      seen[link_key(link)] = true
+      if name ~= nil and is_project_interface(reply, name) then
+        flatten_into(reply, reply.abstract[name].interfaceLinkLibraries, out, seen)
+      else
+        out[#out + 1] = link
+      end
+    end
+  end
+  return out
+end
+
+--- A target's link items, each project interface library replaced by the items it passes on, each once.
+--- @implNote the translation flattens a project interface library into what links it, so both sides of the
+--- proof spell a link through one the way the generated build, which links the items directly, reports it.
+local function flattened_links(reply, target)
+  return flatten_into(reply, target.linkLibraries, {}, {})
+end
+
 --- @implNote a link to an object library adds its objects, which the source lines already name,
 --- and its usage requirements, which the group lines already compare; `$<TARGET_OBJECTS>` adds
 --- the same objects with no link, so leaving the link out lets the two spellings compare equal.
 local function link_lines(reply, target)
   local lines = {}
-  for _, link in ipairs(target.linkLibraries or {}) do
+  for _, link in ipairs(flattened_links(reply, target)) do
     if link.id ~= nil then
       local name = name_of_id(link.id)
       if not is_project_interface(reply, name) and not is_object_library(reply, name) then
@@ -165,19 +191,41 @@ local function is_listed(target)
   return not target.isGeneratorProvided and target.name ~= "ALL_BUILD" and target.name ~= "ZERO_CHECK"
 end
 
+local function dependency_names(reply, target)
+  local names = {}
+  for _, dependency in ipairs(target.dependencies or {}) do
+    local name = name_of_id(dependency.id)
+    if reply.targets[name] ~= nil and is_listed(reply.targets[name]) then names[#names + 1] = name end
+  end
+  table.sort(names)
+  return names
+end
+
+local function dependency_lines(reply, target)
+  local lines = {}
+  for index, name in ipairs(dependency_names(reply, target)) do lines[index] = "  dependency " .. name end
+  return lines
+end
+
 local function append(lines, more)
   for _, line in ipairs(more) do lines[#lines + 1] = line end
 end
 
+--- @implNote a `UTILITY` target is named and nothing more: its sources are the rule files each build
+--- names by its own directory, and what a run target runs is compared by its own line.
 local function target_block(reply, target, project_root)
   local roots = { base = reply.source_root, project = project_root, build = normalised(reply.build_root) }
   local lines = { string.format("target %s %s", target.name, target.type),
                   "  output " .. (target.nameOnDisk or "-") }
-  if is_dashboard_target(target) then return table.concat(lines, "\n") end
+  if target.type == "UTILITY" then
+    append(lines, dependency_lines(reply, target))
+    return table.concat(lines, "\n")
+  end
   append(lines, source_lines(reply, target, roots))
   for _, group in ipairs(target.compileGroups or {}) do append(lines, group_lines(group, roots)) end
   append(lines, link_lines(reply, target))
   append(lines, flag_lines(target))
+  append(lines, dependency_lines(reply, target))
   return table.concat(lines, "\n")
 end
 
@@ -186,7 +234,8 @@ end
 --- @param project_root the project's absolute path, in any spelling CMake might use
 --- @param test_lines one line per test, already sorted, from `migrate_tests.plan_line`
 --- @param written_lines one line per written file, from `trace.plan_line`
-local function text(reply, project_root, test_lines, written_lines)
+--- @param run_lines one line per run target, already sorted, from `migrate_run_targets.plan_lines`
+local function text(reply, project_root, test_lines, written_lines, run_lines)
   local root = normalised(project_root)
   local names = {}
   for name, target in pairs(reply.targets) do
@@ -202,6 +251,7 @@ local function text(reply, project_root, test_lines, written_lines)
     table.sort(sorted)
     blocks[#blocks + 1] = table.concat(sorted, "\n")
   end
+  if run_lines ~= nil and #run_lines > 0 then blocks[#blocks + 1] = table.concat(run_lines, "\n") end
   return table.concat(blocks, "\n\n") .. "\n"
 end
 
@@ -215,7 +265,9 @@ local function project_relative(path, base, project_root)
   return below(absolute(path, base), normalised(project_root))
 end
 
-return { FILE = FILE, text = text, normalised = normalised, project_relative = project_relative,
+return { FILE = FILE, text = text, is_absolute = is_absolute, normalised = normalised,
+         project_relative = project_relative,
          build_relative = build_relative,
          name_of_id = name_of_id, is_project_interface = is_project_interface, is_listed = is_listed,
+         dependency_names = dependency_names, flattened_links = flattened_links,
          is_dashboard_target = is_dashboard_target, object_library_of = object_library_of }

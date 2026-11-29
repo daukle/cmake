@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(through LANGUAGES C)
+add_library(leaf STATIC leaf.c)
+add_library(bundle INTERFACE)
+target_link_libraries(bundle INTERFACE leaf)
+add_executable(app main.c)
+target_link_libraries(app PRIVATE bundle)

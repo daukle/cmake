@@ -1,0 +1,2 @@
+links = ["core"]
+name = "app"

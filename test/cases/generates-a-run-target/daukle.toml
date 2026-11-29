@@ -1,0 +1,22 @@
+schema = 1
+project = "example/app"
+version = "1.0.0"
+
+[modules]
+
+[plugins]
+cmake = "./plugins/cmake"
+
+[toolchains.cmake]
+version = "4.4"
+
+  [[toolchains.cmake.runTargets]]
+  name   = "run-app"
+  target = "app"
+  args   = ["-m", { path = "models/x.gguf" }, { build = "out/" }]
+  workingDirectory = { build = "runs" }
+
+  [[toolchains.cmake.runTargets]]
+  name   = "check"
+  target = "app"
+  workingDirectory = "data"
