@@ -1,0 +1,4 @@
+path = "include/info.h"
+text = ["#define INFO_DIR \"", { root = "build" }, "/data\"\n"]
+
+build = "include"

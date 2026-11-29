@@ -1,5 +1,6 @@
 local plan = daukle.require("lib/plan")
 local values = daukle.require("lib/values")
+local trace = daukle.require("lib/trace")
 
 local KINDS = {
   EXECUTABLE = { kind = "executable" },
@@ -131,12 +132,26 @@ local function extensions_of(group)
   return nil
 end
 
+--- A build directory every file of which the translation carries, as `{ build }`, its files
+--- recorded in `carried`; nil for any other path.
+local function carried_build_directory(path, reply, writes, carried)
+  local directory = plan.build_relative(path, reply.source_root, reply.build_root)
+  if directory == nil then return nil end
+  local state = trace.directory_state(writes, directory)
+  if state.carried == nil then return nil end
+  for _, file in ipairs(state.carried) do carried[file] = true end
+  return { build = directory }
+end
+
 --- The group's include directories, plain or `SYSTEM` as `system` asks.
-local function include_paths(group, reply, root, system)
+local function include_paths(group, reply, root, system, writes, carried)
   local paths = {}
   for _, include in ipairs(group.includes or {}) do
-    local relative = plan.project_relative(include.path, reply.source_root, root)
-    if relative ~= nil and (include.isSystem == true) == system then paths[#paths + 1] = relative end
+    if (include.isSystem == true) == system then
+      local relative = carried_build_directory(include.path, reply, writes, carried)
+                       or plan.project_relative(include.path, reply.source_root, root)
+      if relative ~= nil then paths[#paths + 1] = relative end
+    end
   end
   return paths
 end
@@ -248,7 +263,9 @@ end
 
 --- @param of_both_languages whether the project compiles C and C++, where a standard and an
 --- extensions switch are written per language
-local function target_entry(target, reply, root, configuration, imported, of_both_languages)
+--- @param writes what the read's configure wrote, from `migrate_read.read`
+--- @param carried the written files the entry's includes need, filled in
+local function target_entry(target, reply, root, configuration, imported, of_both_languages, writes, carried)
   local shape = KINDS[target.type]
   local groups = target.compileGroups or {}
   local group = groups[1] or {}
@@ -259,8 +276,8 @@ local function target_entry(target, reply, root, configuration, imported, of_bot
     kind = shape.kind,
     libraryType = shape.libraryType,
     sources = sources_of(target, reply, root),
-    includes = nonempty(include_paths(group, reply, root, false)),
-    systemIncludes = nonempty(include_paths(group, reply, root, true)),
+    includes = nonempty(include_paths(group, reply, root, false, writes, carried)),
+    systemIncludes = nonempty(include_paths(group, reply, root, true, writes, carried)),
     defines = nonempty(defines_of(group, reply, root)),
     standard = standard_of(group),
     extensions = extensions_of(group),
@@ -299,23 +316,44 @@ local function find_packages_of(imported)
   return packages
 end
 
+--- A written file's text as the manifest spells it: a string when it holds no root.
+local function manifest_text_of(parts)
+  if #parts == 0 then return "" end
+  if #parts == 1 and type(parts[1]) == "string" then return parts[1] end
+  return parts
+end
+
+local function written_files_of(carried, writes)
+  local paths = {}
+  for path in pairs(carried) do paths[#paths + 1] = path end
+  table.sort(paths)
+  local files = {}
+  for index, path in ipairs(paths) do
+    files[index] = { path = path, text = manifest_text_of(writes.written[path].parts) }
+  end
+  return files
+end
+
 --- The `[toolchains.cmake]` block, project and version a configured build translates into.
 --- @param root_text the root `CMakeLists.txt`'s text, for its own floor
+--- @param writes what the read's configure wrote, from `migrate_read.read`
 --- @return { config, project, version, dropped }
-local function translate(reply, root, configuration, root_text, cmake_version)
+local function translate(reply, root, configuration, root_text, cmake_version, writes)
   local names = {}
   for name, target in pairs(reply.targets) do
     if plan.is_listed(target) and KINDS[target.type] ~= nil then names[#names + 1] = name end
   end
   table.sort(names)
-  local imported, targets = {}, {}
+  local imported, targets, carried = {}, {}, {}
   local language = language_of(reply)
   for _, name in ipairs(names) do
     targets[#targets + 1] = target_entry(reply.targets[name], reply, root, configuration, imported,
-                                         type(language) == "table")
+                                         type(language) == "table", writes, carried)
   end
   local config = { version = cmake_version, language = language,
                    minimumRequired = minimum_required_of(root_text), targets = targets }
+  local written = written_files_of(carried, writes)
+  if #written > 0 then config.writtenFiles = written end
   for _, target in pairs(reply.targets) do
     if plan.is_dashboard_target(target) then config.dashboard = true end
   end

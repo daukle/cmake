@@ -128,6 +128,66 @@ local function dashboard_of(value)
   return value == true
 end
 
+local ROOT_PARTS = { build = true, project = true }
+local WRITTEN_FILE_KEYS = { path = true, text = true }
+
+local function text_part_of(part, at)
+  if type(part) == "string" then return part end
+  if type(part) == "table" and values.count_of(part) == 1 and ROOT_PARTS[part.root] then
+    return { root = part.root }
+  end
+  error(string.format('"%s" holds a part that is neither text nor { root = "build" } or { root = "project" }',
+                      at), 0)
+end
+
+--- A written file's text as a list of parts, each a string or a root.
+local function text_parts_of(value, at)
+  if type(value) == "string" then return { value } end
+  if type(value) ~= "table" or values.count_of(value) ~= #value then
+    error(string.format('"%s" must be text, or a list of text and { root = "build" } or { root = "project" }',
+                        at), 0)
+  end
+  local parts = {}
+  for index, part in ipairs(value) do parts[index] = text_part_of(part, at) end
+  return parts
+end
+
+local function written_path_of(value, at)
+  values.checked_build_path(value, at, "paths", "path", "no file, so name one in it")
+  if string.match(value, "/$") ~= nil then
+    error(string.format('"%s" names "%s", a directory, and a written file needs a file name', at, value), 0)
+  end
+  return value
+end
+
+--- The files the generated build writes into its build directory when it configures.
+local function written_files_of(value)
+  if value == nil then return {} end
+  if type(value) ~= "table" or #value == 0 or values.count_of(value) ~= #value then
+    error('"writtenFiles" must be a list of tables of a "path" and a "text", and an empty one writes'
+          .. ' nothing: omit the key when the build writes no file', 0)
+  end
+  local files, seen = {}, {}
+  for index, entry in ipairs(value) do
+    local at = "writtenFiles[" .. index .. "]"
+    if type(entry) ~= "table" then
+      error(string.format("%s must be a table of a path and a text, not a %s", at, type(entry)), 0)
+    end
+    for key in pairs(entry) do
+      if WRITTEN_FILE_KEYS[key] == nil then
+        error(string.format('"%s" is not a key a written file knows, in %s', tostring(key), at), 0)
+      end
+    end
+    local path = written_path_of(entry.path, at .. ".path")
+    if seen[path] ~= nil then
+      error(string.format('%s and %s both write "%s": a file has one text', seen[path], at, path), 0)
+    end
+    seen[path] = at
+    files[index] = { path = path, parts = text_parts_of(entry.text, at .. ".text") }
+  end
+  return files
+end
+
 local function reject_unknown_keys(config)
   for key in pairs(config) do
     if targets.KNOWN_KEYS[key] == nil then
@@ -266,6 +326,7 @@ local function read(context)
     runArgs = values.string_list(config.runArgs, "runArgs", "arguments", "argument"),
     tests = tests.tests_of(config, project_targets),
     dashboard = dashboard_of(config.dashboard),
+    writtenFiles = written_files_of(config.writtenFiles),
     testArgs = values.string_list(config.testArgs, "testArgs", "arguments", "argument"),
     dependencies = dependencies,
     findPackages = found,

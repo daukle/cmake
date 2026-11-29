@@ -1,0 +1,3 @@
+path = "gen/config.h"
+
+build = "gen"

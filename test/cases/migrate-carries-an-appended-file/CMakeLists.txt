@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(appended LANGUAGES C)
+file(WRITE ${CMAKE_BINARY_DIR}/generated/paths.h "#define DATA_DIR \"${CMAKE_BINARY_DIR}/data\"\n")
+file(APPEND ${CMAKE_BINARY_DIR}/generated/paths.h "#define SOURCE_DIR \"${CMAKE_SOURCE_DIR}\"\n")
+add_executable(app main.c)
+target_include_directories(app PRIVATE ${CMAKE_BINARY_DIR}/generated)

@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(stamped LANGUAGES C)
+file(WRITE ${CMAKE_BINARY_DIR}/include/info.h "#define INFO_DIR \"${CMAKE_BINARY_DIR}/data\"\n")
+enable_testing()
+add_executable(app main.c)
+target_include_directories(app PRIVATE ${CMAKE_BINARY_DIR}/include)
+add_custom_command(TARGET app POST_BUILD COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_BINARY_DIR}/include/stamp.txt)
+add_test(NAME prints COMMAND app)

@@ -35,9 +35,13 @@ local function below(path, project_root)
   return nil
 end
 
-local function path_line(kind, path, base, project_root)
-  local full = absolute(path, base)
-  local relative = below(full, project_root)
+--- @implNote the build directory is checked first, because each side's lies inside its project and
+--- has its own name there.
+local function path_line(kind, path, roots)
+  local full = absolute(path, roots.base)
+  local in_build = below(full, roots.build)
+  if in_build ~= nil then return "  " .. kind .. "-build " .. in_build end
+  local relative = below(full, roots.project)
   if relative == nil then return "  " .. kind .. "-outside " .. full end
   return "  " .. kind .. " " .. relative
 end
@@ -76,7 +80,7 @@ end
 
 --- @implNote an object library's objects are named by the library, because their paths lie in
 --- each build's own directory.
-local function source_lines(reply, target, base, project_root)
+local function source_lines(reply, target, roots)
   local lines = {}
   for _, source in ipairs(target.sources or {}) do
     local library = object_library_of(source, reply)
@@ -84,7 +88,7 @@ local function source_lines(reply, target, base, project_root)
       lines[#lines + 1] = "  objects-of " .. library
     else
       local kind = source.isGenerated and "source-generated" or "source"
-      lines[#lines + 1] = path_line(kind, source.path, base, project_root)
+      lines[#lines + 1] = path_line(kind, source.path, roots)
     end
   end
   table.sort(lines)
@@ -94,12 +98,11 @@ end
 --- @implNote flags are listed one per line rather than per fragment, because CMake groups the
 --- same flags into fragments differently: `COMPILE_FLAGS` gives one fragment, the `SHELL:` option
 --- the migration carries it as gives one per flag, and the compiler sees the same command line.
-local function group_lines(group, base, project_root)
+local function group_lines(group, roots)
   local standard = group.languageStandard ~= nil and group.languageStandard.standard or "-"
   local lines = { string.format("  group %s standard %s", group.language or "-", standard) }
   for _, include in ipairs(group.includes or {}) do
-    lines[#lines + 1] = path_line(include.isSystem and "include-system" or "include", include.path, base,
-                                  project_root)
+    lines[#lines + 1] = path_line(include.isSystem and "include-system" or "include", include.path, roots)
   end
   local seen = {}
   for _, define in ipairs(group.defines or {}) do
@@ -167,12 +170,12 @@ local function append(lines, more)
 end
 
 local function target_block(reply, target, project_root)
-  local base = reply.source_root
+  local roots = { base = reply.source_root, project = project_root, build = normalised(reply.build_root) }
   local lines = { string.format("target %s %s", target.name, target.type),
                   "  output " .. (target.nameOnDisk or "-") }
   if is_dashboard_target(target) then return table.concat(lines, "\n") end
-  append(lines, source_lines(reply, target, base, project_root))
-  for _, group in ipairs(target.compileGroups or {}) do append(lines, group_lines(group, base, project_root)) end
+  append(lines, source_lines(reply, target, roots))
+  for _, group in ipairs(target.compileGroups or {}) do append(lines, group_lines(group, roots)) end
   append(lines, link_lines(reply, target))
   append(lines, flag_lines(target))
   return table.concat(lines, "\n")
@@ -182,7 +185,8 @@ end
 --- @param reply what `file_api.read_reply` returned
 --- @param project_root the project's absolute path, in any spelling CMake might use
 --- @param test_lines one line per test, already sorted, from `migrate_tests.plan_line`
-local function text(reply, project_root, test_lines)
+--- @param written_lines one line per written file, from `trace.plan_line`
+local function text(reply, project_root, test_lines, written_lines)
   local root = normalised(project_root)
   local names = {}
   for name, target in pairs(reply.targets) do
@@ -192,7 +196,18 @@ local function text(reply, project_root, test_lines)
   local blocks = {}
   for _, name in ipairs(names) do blocks[#blocks + 1] = target_block(reply, reply.targets[name], root) end
   if test_lines ~= nil and #test_lines > 0 then blocks[#blocks + 1] = table.concat(test_lines, "\n") end
+  if written_lines ~= nil and #written_lines > 0 then
+    local sorted = {}
+    for index, line in ipairs(written_lines) do sorted[index] = line end
+    table.sort(sorted)
+    blocks[#blocks + 1] = table.concat(sorted, "\n")
+  end
   return table.concat(blocks, "\n\n") .. "\n"
+end
+
+--- A path the reply gives, relative to the build directory, or nil when it lies outside it.
+local function build_relative(path, base, build_root)
+  return below(absolute(path, base), normalised(build_root))
 end
 
 --- A path the reply gives, relative to the project, or nil when it lies outside it.
@@ -201,5 +216,6 @@ local function project_relative(path, base, project_root)
 end
 
 return { FILE = FILE, text = text, normalised = normalised, project_relative = project_relative,
+         build_relative = build_relative,
          name_of_id = name_of_id, is_project_interface = is_project_interface, is_listed = is_listed,
          is_dashboard_target = is_dashboard_target, object_library_of = object_library_of }

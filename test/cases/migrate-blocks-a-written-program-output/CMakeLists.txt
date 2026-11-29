@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(revision LANGUAGES C)
+execute_process(COMMAND ${CMAKE_COMMAND} -E echo abc123 OUTPUT_VARIABLE rev OUTPUT_STRIP_TRAILING_WHITESPACE)
+file(WRITE ${CMAKE_BINARY_DIR}/include/info.h "#define INFO_DIR \"${rev}\"\n")
+add_executable(app main.c)
+target_include_directories(app PRIVATE ${CMAKE_BINARY_DIR}/include)

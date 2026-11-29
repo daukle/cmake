@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.20)
+project(unspelled LANGUAGES C)
+file(WRITE ${CMAKE_BINARY_DIR}/include/info.h "#define INFO_DIR \"${CMAKE_BINARY_DIR}.old\"\n")
+add_executable(app main.c)
+target_include_directories(app PRIVATE ${CMAKE_BINARY_DIR}/include)

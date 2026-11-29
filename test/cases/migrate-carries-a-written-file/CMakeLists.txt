@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(written LANGUAGES C)
+include(cmake/write_info.cmake)
+enable_testing()
+add_executable(app main.c)
+target_include_directories(app PRIVATE ${CMAKE_BINARY_DIR}/include)
+add_test(NAME prints COMMAND app)

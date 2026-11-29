@@ -42,6 +42,56 @@ local function build_directories_of(tests)
   return directories
 end
 
+--- The variable a written file's project root is spelled from.
+--- @implNote resolved once with `get_filename_component(... ABSOLUTE)`, because the generated file
+--- reaches the project through `../../..`, and a written text must hold the path the original did.
+local PROJECT_ROOT_VARIABLE = "DAUKLE_PROJECT_ROOT"
+
+local ROOT_WORDS = { build = '"${CMAKE_BINARY_DIR}"', project = '"${' .. PROJECT_ROOT_VARIABLE .. '}"' }
+
+--- @implNote the level is the first whose closing bracket ends the text and not earlier, and CMake
+--- drops a newline or a `\r\n` directly after the opening bracket, so a text beginning with either gets a
+--- newline before it.
+local function bracket_argument(text)
+  local level = ""
+  while string.find(text .. "]" .. level .. "]", "]" .. level .. "]", 1, true) ~= #text + 1 do
+    level = level .. "="
+  end
+  local lead = string.find(text, "^[\r\n]") ~= nil and "\n" or ""
+  return "[" .. level .. "[" .. lead .. text .. "]" .. level .. "]"
+end
+
+local function merged_parts(parts)
+  local merged = {}
+  for _, part in ipairs(parts) do
+    if type(part) == "string" and type(merged[#merged]) == "string" then
+      merged[#merged] = merged[#merged] .. part
+    elseif part ~= "" then
+      merged[#merged + 1] = part
+    end
+  end
+  return merged
+end
+
+local function written_file_line(file)
+  local words = {}
+  for _, part in ipairs(merged_parts(file.parts)) do
+    if type(part) == "table" then words[#words + 1] = ROOT_WORDS[part.root]
+    else words[#words + 1] = bracket_argument(part) end
+  end
+  if #words == 0 then words[1] = '""' end
+  return string.format('file(WRITE "${CMAKE_BINARY_DIR}/%s" %s)', file.path, table.concat(words, " "))
+end
+
+local function writes_the_project_root(files)
+  for _, file in ipairs(files) do
+    for _, part in ipairs(file.parts) do
+      if type(part) == "table" and part.root == "project" then return true end
+    end
+  end
+  return false
+end
+
 local function render(spec)
   local out = {}
   local function put(line) out[#out + 1] = line end
@@ -132,6 +182,20 @@ local function render(spec)
     end
   end
 
+  local function include_word(include)
+    if type(include) == "table" then return string.format('"${CMAKE_BINARY_DIR}/%s"', include.build) end
+    return source_path(include)
+  end
+
+  local function put_written_files()
+    if writes_the_project_root(spec.writtenFiles) then
+      put(string.format('get_filename_component(%s "${CMAKE_CURRENT_SOURCE_DIR}/%s" ABSOLUTE)',
+                        PROJECT_ROOT_VARIABLE, spec.root))
+    end
+    for _, file in ipairs(spec.writtenFiles) do put(written_file_line(file)) end
+    put("")
+  end
+
   local function put_include_groups(target_name, system, groups)
     for group_index, group in ipairs(groups) do
       if group_index == 1 then
@@ -139,7 +203,7 @@ local function render(spec)
       else
         put("    " .. group.keyword)
       end
-      for _, include in ipairs(group.items) do put("     " .. source_path(include)) end
+      for _, include in ipairs(group.items) do put("     " .. include_word(include)) end
     end
     if #groups > 0 then put(")") end
   end
@@ -261,6 +325,7 @@ local function render(spec)
   put(string.format("project(%s%s LANGUAGES %s)", spec.project_name, version, spec.cmake_language))
   for _, language in ipairs(spec.languages) do put(compiler_report(language.cmake)) end
   put("")
+  if #spec.writtenFiles > 0 then put_written_files() end
 
   if spec.dashboard then
     put_dashboard()

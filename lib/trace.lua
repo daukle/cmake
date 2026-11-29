@@ -1,0 +1,385 @@
+local plan = daukle.require("lib/plan")
+local values = daukle.require("lib/values")
+
+local FILE = "trace.json"
+
+local WRITES = { WRITE = true, APPEND = true }
+
+local MARKERS = { build = "\\B", project = "\\P" }
+
+local ESCAPES = { ["\\"] = "\\\\", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
+
+--- What may follow a root for the match to name the root itself rather than a longer name.
+local ROOT_ENDS = "^[/\"';\\%s]"
+
+--- The variables a written text may name: each a root the parts carry, or a value of the project's
+--- own `project()` call, which the migration reads rather than a host check or a program.
+local SPELLED_VARIABLES = {
+  CMAKE_BINARY_DIR = true, CMAKE_SOURCE_DIR = true, CMAKE_CURRENT_SOURCE_DIR = true,
+  CMAKE_CURRENT_BINARY_DIR = true, CMAKE_CURRENT_LIST_DIR = true, PROJECT_SOURCE_DIR = true,
+  PROJECT_BINARY_DIR = true, PROJECT_NAME = true, PROJECT_VERSION = true, PROJECT_VERSION_MAJOR = true,
+  PROJECT_VERSION_MINOR = true, PROJECT_VERSION_PATCH = true, PROJECT_VERSION_TWEAK = true,
+}
+
+--- @implNote a command name is case-insensitive and the trace keeps it as the file spells it, so the
+--- filter runs before any line is parsed, which is what keeps a trace of several megabytes cheap.
+local function is_traced_command(line)
+  return string.find(line, '"cmd":"[Ff][Ii][Ll][Ee]"') ~= nil
+      or string.find(line, '"cmd":"[Cc][Oo][Nn][Ff][Ii][Gg][Uu][Rr][Ee]_[Ff][Ii][Ll][Ee]"') ~= nil
+      or string.find(line, '"cmd":"[Pp][Rr][Oo][Jj][Ee][Cc][Tt]"') ~= nil
+end
+
+local function below(path, root)
+  if string.sub(path, 1, #root + 1) == root .. "/" then return string.sub(path, #root + 2) end
+  return nil
+end
+
+local function is_absolute(path)
+  return string.match(path, "^/") ~= nil or string.match(path, "^%a:[/\\]") ~= nil
+end
+
+--- @implNote on Windows a configure may spell the drive letter of a root in either case.
+local function spellings_of(root)
+  local drive, rest = string.match(root, "^(%a):(.*)$")
+  if drive == nil then return { root } end
+  return { string.upper(drive) .. ":" .. rest, string.lower(drive) .. ":" .. rest }
+end
+
+--- The first occurrence of a root that ends where the root does, else nil.
+local function earliest(text, spellings, start)
+  local first, last = nil, nil
+  for _, spelling in ipairs(spellings) do
+    local from = start
+    while true do
+      local at, stop = string.find(text, spelling, from, true)
+      if at == nil then break end
+      if stop == #text or string.find(text, ROOT_ENDS, stop + 1) ~= nil then
+        if first == nil or at < first then first, last = at, stop end
+        break
+      end
+      from = at + 1
+    end
+  end
+  return first, last
+end
+
+local function split_on(parts, root, name)
+  local spellings, out = spellings_of(root), {}
+  for _, part in ipairs(parts) do
+    if type(part) ~= "string" then
+      out[#out + 1] = part
+    else
+      local start = 1
+      while true do
+        local at, stop = earliest(part, spellings, start)
+        if at == nil then break end
+        if at > start then out[#out + 1] = string.sub(part, start, at - 1) end
+        out[#out + 1] = { root = name }
+        start = stop + 1
+      end
+      if start <= #part then out[#out + 1] = string.sub(part, start) end
+    end
+  end
+  return out
+end
+
+--- A text as parts, every occurrence of the build root and then of the project root a root part.
+--- @implNote the build root first, because it lies inside the project.
+local function parts_of(text, build_root, project_root)
+  local parts = split_on({ text }, plan.normalised(build_root), "build")
+  return split_on(parts, plan.normalised(project_root), "project")
+end
+
+--- The plan's line for one written file, its text on one line with each root a marker.
+local function plan_line(path, parts)
+  local words = {}
+  for _, part in ipairs(parts) do
+    words[#words + 1] = type(part) == "table" and MARKERS[part.root]
+                        or (string.gsub(part, "[\\\n\r\t]", ESCAPES))
+  end
+  return "written " .. path .. " " .. table.concat(words)
+end
+
+--- Whether a needle starts a name in the text: at its start, or after a character no name holds.
+--- @implNote a part right after a root continues that root's path, so its own start is not one;
+--- otherwise a short root such as `/src` would be found in the `/src` that follows a project root.
+local function holds_at_a_name_start(text, needle, follows_a_root)
+  local from = 1
+  while true do
+    local at = string.find(text, needle, from, true)
+    if at == nil then return false end
+    if at == 1 and not follows_a_root then return true end
+    if at > 1 and string.find(string.sub(text, at - 1, at - 1), "[^%w_%.%-]") ~= nil then return true end
+    from = at + 1
+  end
+end
+
+--- Whether a literal part still names a root, spelled in a way the parts cannot carry: with
+--- backslashes, in another case, relative to the project, or running on into a longer name.
+local function names_a_root_it_cannot_spell(parts, roots)
+  local needles = { string.lower(plan.normalised(roots.build)), string.lower(plan.normalised(roots.project)),
+                    string.lower(roots.read_dir) }
+  for index, part in ipairs(parts) do
+    if type(part) == "string" then
+      local folded = string.lower((string.gsub(part, "\\", "/")))
+      local follows_a_root = index > 1 and type(parts[index - 1]) == "table"
+      for _, needle in ipairs(needles) do
+        if holds_at_a_name_start(folded, needle, follows_a_root) then return true end
+      end
+    end
+  end
+  return false
+end
+
+local function directory_of(path)
+  return string.match(path, "^(.*)/[^/]*$") or ""
+end
+
+--- @implNote a relative `configure_file` output lies in the current binary directory, which the
+--- trace does not name, so it is taken as the one matching the directory of the file that ran it.
+local function configured_output(argument, from_relative, build)
+  if is_absolute(argument) then return plan.normalised(argument) end
+  local directory = directory_of(from_relative)
+  if directory == "" then return plan.normalised(build .. "/" .. argument) end
+  return plan.normalised(build .. "/" .. directory .. "/" .. argument)
+end
+
+--- Each `${name}`, `$ENV{name}` and `$CACHE{name}` the text refers to, as it spells it.
+local function references_in(text, references)
+  for kind, name in string.gmatch(text, "%$(%u*){([^{}%$]*)}") do
+    references[#references + 1] = { kind = kind, name = name }
+  end
+  return references
+end
+
+local function end_of_quoted(call, position)
+  local at = position + 1
+  while at <= #call do
+    local char = string.sub(call, at, at)
+    if char == "\\" then at = at + 2
+    elseif char == '"' then return at
+    else at = at + 1 end
+  end
+  return #call
+end
+
+local function end_of_bracket(call, position, level)
+  local _, stop = string.find(call, "]" .. level .. "]", position, true)
+  return stop or #call
+end
+
+--- The arguments of the call that opens the text, each `{ text, expands }`: quoted, bracket and
+--- unquoted arguments, with comments and nested parentheses left out.
+local function arguments_of(call)
+  local opening = string.find(call, "(", 1, true)
+  local arguments, position, depth = {}, (opening or #call) + 1, 0
+  while position <= #call do
+    local char = string.sub(call, position, position)
+    local level = string.match(call, "^%[(=*)%[", position)
+    if string.find(char, "%s") ~= nil then
+      position = position + 1
+    elseif char == "#" then
+      local comment = string.match(call, "^#%[(=*)%[", position)
+      position = (comment ~= nil and end_of_bracket(call, position, comment)
+                  or string.find(call, "\n", position, true) or #call) + 1
+    elseif char == "(" or char == ")" then
+      if char == ")" and depth == 0 then break end
+      depth = depth + (char == "(" and 1 or -1)
+      position = position + 1
+    elseif char == '"' then
+      local stop = end_of_quoted(call, position)
+      arguments[#arguments + 1] = { text = string.sub(call, position, stop), expands = true }
+      position = stop + 1
+    elseif level ~= nil then
+      local stop = end_of_bracket(call, position, level)
+      arguments[#arguments + 1] = { text = string.sub(call, position, stop), expands = false }
+      position = stop + 1
+    else
+      local stop = (string.find(call, "[%s()#\"]", position) or #call + 1) - 1
+      arguments[#arguments + 1] = { text = string.sub(call, position, stop), expands = true }
+      position = stop + 1
+    end
+  end
+  return arguments
+end
+
+--- What the text arguments of a `file(WRITE|APPEND)` call refer to: the mode and the path are
+--- left out, because the expanded path is checked to lie in the build.
+local function text_references_of(call)
+  local references = {}
+  for index, argument in ipairs(arguments_of(call)) do
+    if index > 2 and argument.expands then references_in(argument.text, references) end
+  end
+  return references
+end
+
+local function lines_of(text)
+  local lines = {}
+  for line in string.gmatch(text .. "\n", "([^\n]*)\n") do lines[#lines + 1] = line end
+  return lines
+end
+
+--- The raw text of the call a trace entry ran, read from the project's own file.
+local function call_text(entry, from_relative, read_source, sources)
+  if sources[from_relative] == nil then sources[from_relative] = lines_of(read_source(from_relative)) end
+  local lines = sources[from_relative]
+  local first = entry.line or 1
+  return table.concat(lines, "\n", first, math.min(entry.line_end or first, #lines))
+end
+
+local function record_write(files, args, where, references, build)
+  if args[2] == nil or not is_absolute(args[2]) then return end
+  local relative = below(plan.normalised(args[2]), build)
+  if relative == nil then return end
+  local text = table.concat(args, "", 3)
+  local current = files[relative]
+  if args[1] == "APPEND" and current ~= nil then
+    if current.text == nil then return end
+    text = current.text .. text
+    for _, reference in ipairs(current.references) do references[#references + 1] = reference end
+    where = current.where
+  end
+  files[relative] = { text = text, where = where, references = references }
+end
+
+local function record_configure(files, args, from_relative, where, project, build)
+  if args[1] == nil or args[2] == nil then return end
+  local relative = below(configured_output(args[2], from_relative, build), build)
+  if relative == nil then return end
+  local template = is_absolute(args[1]) and below(plan.normalised(args[1]), project) or args[1]
+  files[relative] = { template = template, where = where }
+end
+
+local function is_spelled(reference, projects)
+  if reference.kind ~= "" then return false end
+  if SPELLED_VARIABLES[reference.name] then return true end
+  local project = string.match(reference.name, "^(.+)_SOURCE_DIR$") or string.match(reference.name, "^(.+)_BINARY_DIR$")
+  return project ~= nil and projects[project] == true
+end
+
+local EVALUATED_WHY = "is written by code that cmake_language(EVAL) runs, which the migration does not read"
+
+--- Why a written file's calls cannot be carried, or nil: code an eval ran, or the first reference
+--- to a value that is not the project's own.
+local function refused_why(references, projects)
+  for _, reference in ipairs(references) do
+    if reference.kind == "EVAL" then return EVALUATED_WHY end
+    if not is_spelled(reference, projects) then
+      return string.format("writes the value of $%s{%s}, which the migration cannot tell from a host check"
+                           .. " or a program's output", reference.kind, reference.name)
+    end
+  end
+  return nil
+end
+
+--- Where the `cmake_language(EVAL CODE)` call stands that ran an entry, else nil.
+--- @implNote such an entry is traced with a `file` of `<file>:<line>:EVAL` and a line of the code
+--- string, so it has no source file to read.
+local function evaluated_in(from_relative)
+  return string.match(from_relative, "^(.*:%d+):EVAL$")
+end
+
+--- @implNote only a command run from a file below the project, outside the build and outside
+--- anything FetchContent brought counts, which leaves out CMake's own modules and a try_compile.
+local function counted_source(entry, project, build)
+  local from = plan.normalised(entry.file or "")
+  if below(from, build) ~= nil or string.find(from, "/_deps/", 1, true) ~= nil then return nil end
+  return below(from, project)
+end
+
+local function visit(entry, from_relative, roots, state)
+  local where = from_relative .. ":" .. string.format("%d", entry.line or 0)
+  local args = entry.args or {}
+  local command = string.lower(entry.cmd)
+  if command == "project" and args[1] ~= nil then
+    state.projects[args[1]] = true
+  elseif command == "file" and WRITES[args[1]] then
+    local evaluated = evaluated_in(from_relative)
+    local references = evaluated ~= nil and { { kind = "EVAL" } }
+                       or text_references_of(call_text(entry, from_relative, roots.read_source, state.sources))
+    record_write(state.files, args, evaluated or where, references, state.build)
+  elseif command == "configure_file" then
+    record_configure(state.files, args, from_relative, where, state.project, state.build)
+  end
+end
+
+local function written_entry(file, roots, projects)
+  local parts = parts_of(file.text, roots.build, roots.project)
+  return { parts = parts, where = file.where, refused = refused_why(file.references, projects),
+           unspellable = names_a_root_it_cannot_spell(parts, roots) }
+end
+
+--- Every file the project's own CMake files wrote into the build, in trace order, the last writer
+--- winning: `written` holds `{ parts, where, refused, unspellable }` for `file(WRITE)` and
+--- `file(APPEND)`, `configured` holds `{ template, where }` for `configure_file`.
+--- @param roots `{ project, build, read_dir, read_source }`: the absolute roots, the read's build
+--- directory relative to the project, and a reader of a file relative to the project
+local function scan(trace_text, roots)
+  local state = { files = {}, projects = {}, sources = {},
+                  project = plan.normalised(roots.project), build = plan.normalised(roots.build) }
+  for line in string.gmatch(trace_text, "[^\n]+") do
+    if is_traced_command(line) then
+      local entry = daukle.json_parse(line)
+      local from_relative = counted_source(entry, state.project, state.build)
+      if from_relative ~= nil then visit(entry, from_relative, roots, state) end
+    end
+  end
+  local written, configured = {}, {}
+  for path, file in pairs(state.files) do
+    if file.text ~= nil then written[path] = written_entry(file, roots, state.projects)
+    else configured[path] = { template = file.template, where = file.where } end
+  end
+  return { written = written, configured = configured }
+end
+
+local function files_below(directory, prefix, out)
+  for _, entry in ipairs(daukle.list(directory) or {}) do
+    local relative = prefix == "" and entry.name or (prefix .. "/" .. entry.name)
+    if entry.kind == "directory" then
+      files_below(directory .. "/" .. entry.name, relative, out)
+    else
+      out[#out + 1] = relative
+    end
+  end
+  return out
+end
+
+--- The files in each build directory, by its path relative to the build.
+--- @param read_dir the read's build directory, relative to the project
+local function listings_of(read_dir, directories)
+  local listings = {}
+  for _, directory in ipairs(directories) do listings[directory] = files_below(read_dir .. "/" .. directory, "", {}) end
+  return listings
+end
+
+--- What one build directory a target uses held when the read's configure finished.
+--- @param writes `{ written, configured, listings }`, from `scan` and `listings_of`
+--- @param directory relative to the build directory
+--- @return `{ carried = paths }` when each file in it is a written file the migration can carry,
+--- `{ blocked = { path, where, why } }` naming the first that is not, `{ configured = { path, template,
+--- where } }` when `configure_file` wrote one, else `{}`
+local function directory_state(writes, directory)
+  if values.escapes_cmake(directory) then return {} end
+  local paths = {}
+  for _, file in ipairs(writes.listings[directory] or {}) do
+    local path = directory .. "/" .. file
+    local configured, written = writes.configured[path], writes.written[path]
+    if configured ~= nil then
+      return { configured = { path = path, template = configured.template, where = configured.where } }
+    end
+    if written == nil or values.escapes_cmake(path) then return {} end
+    if written.refused ~= nil then
+      return { blocked = { path = path, where = written.where, why = written.refused } }
+    end
+    if written.unspellable then
+      return { blocked = { path = path, where = written.where,
+                           why = "holds a path into the build that the migration cannot spell" } }
+    end
+    paths[#paths + 1] = path
+  end
+  if #paths == 0 then return {} end
+  return { carried = paths }
+end
+
+return { FILE = FILE, parts_of = parts_of, plan_line = plan_line, scan = scan, listings_of = listings_of,
+         directory_state = directory_state }
