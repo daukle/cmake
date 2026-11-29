@@ -350,6 +350,18 @@ local function written_files_of(carried, writes)
   return files
 end
 
+--- Records the written files of each build directory a fetched entry's `directory` includes, when every one of
+--- them is carried; `migrate_blockers` names a directory that is not.
+local function carry_directory_includes(entries, writes, carried)
+  for _, entry in ipairs(entries) do
+    for _, include in ipairs(entry.directory ~= nil and entry.directory.includes or {}) do
+      if type(include) == "table" then
+        for _, file in ipairs(trace.directory_state(writes, include.build).carried or {}) do carried[file] = true end
+      end
+    end
+  end
+end
+
 --- The `[toolchains.cmake]` block, project and version a configured build translates into.
 --- @param root_text the root `CMakeLists.txt`'s text, for its own floor
 --- @param writes what the read's configure wrote, from `migrate_read.read`
@@ -370,6 +382,7 @@ local function translate(reply, root, configuration, root_text, cmake_version, w
                                          type(language) == "table", writes, carried, fetched_links)
   end
   local fetched_entries = migrate_fetched.manifest_entries(fetched, fetched_links)
+  carry_directory_includes(fetched_entries, writes, carried)
   local config = { version = cmake_version, language = language,
                    minimumRequired = minimum_required_of(root_text), targets = targets }
   local written = written_files_of(carried, writes)

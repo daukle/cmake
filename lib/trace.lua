@@ -288,6 +288,12 @@ local FETCH_COMMANDS = { fetchcontent_declare = "declared", fetchcontent_makeava
 
 local TOUCHING_COMMANDS = { option = true, cmake_dependent_option = true, list = true, string = true }
 
+--- The commands that change a directory's settings, which a directory added after them inherits.
+local DIRECTORY_COMMANDS = {
+  include_directories = true, add_compile_options = true, add_definitions = true, add_compile_definitions = true,
+  add_link_options = true, remove_definitions = true, link_libraries = true, link_directories = true,
+}
+
 local function same_arguments(left, right)
   if #left ~= #right then return false end
   for index = 1, #left do
@@ -311,9 +317,10 @@ local function record_declaration(state, args, where, order)
   end
 end
 
-local function record_fetch_command(state, kind, args, where, order, scope)
+local function record_fetch_command(state, kind, args, where, order, scope, directory)
   if kind == "declared" then return record_declaration(state, args, where, order) end
-  state.fetch[kind][#state.fetch[kind] + 1] = { names = args, where = where, order = order, scope = scope }
+  state.fetch[kind][#state.fetch[kind] + 1] = { names = args, where = where, order = order, scope = scope,
+                                                directory = directory }
 end
 
 local function visit(entry, from_relative, roots, state, order, scope, listfile)
@@ -321,7 +328,10 @@ local function visit(entry, from_relative, roots, state, order, scope, listfile)
   local args = entry.args or {}
   local command = string.lower(entry.cmd)
   if FETCH_COMMANDS[command] ~= nil then
-    record_fetch_command(state, FETCH_COMMANDS[command], args, where, order, scope)
+    record_fetch_command(state, FETCH_COMMANDS[command], args, where, order, scope, directory_of(listfile))
+  elseif DIRECTORY_COMMANDS[command] then
+    state.fetch.directory_calls[#state.fetch.directory_calls + 1] = { command = command, args = args, where = where,
+                                                                      order = order, directory = directory_of(listfile) }
   elseif (command == "set" or command == "unset") and args[1] ~= nil then
     state.fetch.sets[#state.fetch.sets + 1] = { args = args, unset = command == "unset", where = where,
                                                 order = order, scope = scope }
@@ -433,6 +443,7 @@ end
 --- cheap.
 local TRACED = { file = true, configure_file = true, project = true, add_custom_target = true, set = true,
                  unset = true, option = true, cmake_dependent_option = true, list = true, string = true }
+for command in pairs(DIRECTORY_COMMANDS) do TRACED[command] = true end
 
 local function track_block(state, command, global, order)
   if command == "block" then
@@ -476,7 +487,7 @@ end
 local function new_state(roots)
   return { files = {}, projects = {}, sources = {}, custom_targets = {}, calls = {}, functions = {}, blocks = {},
            fetch = { declared = {}, made_available = {}, populated = {}, sets = {}, touches = {}, reads = {},
-                     writes = {}, nested_declared = {}, parent_sets = {}, seen = {} },
+                     writes = {}, nested_declared = {}, parent_sets = {}, directory_calls = {}, seen = {} },
            project = plan.normalised(roots.project), build = plan.normalised(roots.build) }
 end
 
@@ -485,7 +496,9 @@ end
 --- `file(APPEND)`, `configured` holds `{ template, where }` for `configure_file`, and `custom_targets` holds
 --- `{ words, where }` by name for `add_custom_target`, its words after the name as the trace expanded them.
 --- `fetch` holds what FetchContent did: `declared` by lowercased name `{ name, args, where, order, conflict }`,
---- `made_available` and `populated` as `{ names, where, order, scope }` in trace order, the project's own
+--- `made_available` and `populated` as `{ names, where, order, scope, directory }` in trace order, the
+--- project's own `directory_calls` (`include_directories`, `add_compile_options`, `add_definitions` and the
+--- other commands of `DIRECTORY_COMMANDS`) as `{ command, args, where, order, directory }`, the project's own
 --- `sets` (`set` and `unset`) as `{ args, unset, where, order, scope }` and `touches` (`option`, `list`,
 --- `string`, `cmake_dependent_option`) as `{ command, args, where, order }`, `reads` by fetched name the set
 --- of words its own calls spell, `writes` the build-relative files a fetched project wrote, each with its

@@ -358,6 +358,124 @@ local function manifest_variables(by_name)
   return { variables = next(normal) ~= nil and normal or nil, cacheVariables = next(cache) ~= nil and cache or nil }
 end
 
+--- The directory commands whose effect a fetched entry's `directory` cannot hold.
+local REFUSED_DIRECTORY_COMMANDS = { remove_definitions = true, link_libraries = true, link_directories = true }
+
+local INCLUDE_KEYWORDS = { BEFORE = true, AFTER = true, SYSTEM = true }
+
+--- The setting each word of a directory command lands in, by command.
+local SETTING_OF_COMMAND = {
+  add_compile_options = "compileOptions", add_link_options = "linkOptions", add_compile_definitions = "defines",
+}
+
+local function is_within(directory, ancestor)
+  return directory == ancestor or string.sub(directory, 1, #ancestor + 1) == ancestor .. "/"
+end
+
+local function words_of(args)
+  local words = {}
+  for _, argument in ipairs(args) do
+    for word in string.gmatch(argument, "[^;]+") do words[#words + 1] = word end
+  end
+  return words
+end
+
+--- The definition an `add_definitions` word adds to `COMPILE_DEFINITIONS`, else nil for a word CMake keeps as a flag.
+--- @implNote CMake's own test: `-D` or `/D`, a C identifier, then nothing or `=`.
+local function definition_of_flag(word)
+  local define = string.match(word, "^[-/]D([%a_].*)$")
+  if define == nil then return nil end
+  local rest = string.match(define, "^[%w_]*(.*)$")
+  if rest ~= "" and string.sub(rest, 1, 1) ~= "=" then return nil end
+  return define
+end
+
+--- The setting a word of a directory command other than `include_directories` lands in, and its value.
+local function setting_of(command, word)
+  if command == "add_definitions" then
+    local define = definition_of_flag(word)
+    if define ~= nil then return "defines", define end
+    return "compileOptions", word
+  end
+  if command == "add_compile_definitions" then return "defines", (string.gsub(word, "^%-D", "")) end
+  return SETTING_OF_COMMAND[command], word
+end
+
+--- An include directory as the manifest spells it, false for one CMake drops, or nil and why not.
+--- @implNote judged on the expanded path alone, unlike a written text's references: a directory is a path the forms
+--- check, below the project, below the build, or a compiler's own, while a written text can hold anything.
+local function include_of(path, call, place)
+  if string.find(path, "$<", 1, true) ~= nil then
+    return nil, string.format('inherits the include "%s" from %s, a generator expression daukle/cmake does not carry',
+                              path, call.where)
+  end
+  local include = plan.build_relative(path, call.directory, place.build)
+  if include ~= nil then
+    include = { build = include }
+  else
+    include = plan.project_relative(path, call.directory, place.project)
+  end
+  if include == nil and (place.implicit_includes or {})[plan.absolute(path, call.directory)] then return false end
+  if include == nil then
+    return nil, string.format('inherits the include "%s" from %s, an include from a host package, which the'
+                              .. ' migration cannot carry', path, call.where)
+  end
+  if values.escapes_cmake(type(include) == "table" and include.build or include) then
+    return nil, string.format('inherits the include "%s" from %s, which holds a character daukle/cmake refuses in a'
+                              .. ' generated file', path, call.where)
+  end
+  return include
+end
+
+--- Adds one directory command's settings, or returns why they cannot be carried.
+local function add_directory_call(settings, call, place)
+  if REFUSED_DIRECTORY_COMMANDS[call.command] then
+    return string.format("inherits %s() from %s, which daukle/cmake does not carry", call.command, call.where)
+  end
+  local words = words_of(call.args)
+  if call.command == "include_directories" then
+    if INCLUDE_KEYWORDS[words[1] or ""] then
+      return string.format("inherits include_directories(%s) from %s, which daukle/cmake does not carry", words[1],
+                           call.where)
+    end
+    for _, path in ipairs(words) do
+      local include, why = include_of(path, call, place)
+      if include == nil then return why end
+      if include then settings.includes[#settings.includes + 1] = include end
+    end
+    return nil
+  end
+  for _, word in ipairs(words) do
+    local key, value = setting_of(call.command, word)
+    if values.escapes_cmake(value) then
+      return string.format('inherits "%s" from %s() at %s, which holds a character daukle/cmake refuses in a'
+                           .. ' generated file', word, call.command, call.where)
+    end
+    if value ~= "" then settings[key][#settings[key] + 1] = value end
+  end
+  return nil
+end
+
+--- The directory settings in force where the project made the fetch available, as the entry's `directory`, nil
+--- when there are none, or nil, why one cannot be carried and where.
+--- @implNote a call counts when it ran before the make-available in its directory or an ancestor: an ancestor's
+--- call that ran before it ran before the directory was added, and a directory's settings are not scoped by a
+--- function or a `block()`.
+local function directory_settings_of(fetch, made_available, place)
+  local settings = { includes = {}, compileOptions = {}, defines = {}, linkOptions = {} }
+  for _, call in ipairs(fetch.directory_calls) do
+    if call.order < made_available.order and is_within(made_available.directory, call.directory) then
+      local why = add_directory_call(settings, call, place)
+      if why ~= nil then return nil, why, call.where end
+    end
+  end
+  local directory = {}
+  for key, list in pairs(settings) do
+    if #list > 0 then directory[key] = list end
+  end
+  return next(directory) ~= nil and directory or nil
+end
+
 --- Why the project's declaration is not the one FetchContent used, or nil.
 local function declaration_why(fetch, key, declared)
   if declared.conflict ~= nil then
@@ -406,11 +524,13 @@ local function carried_of(fetch, key, made_available, place)
   if touched ~= nil then return { where = touched_where, why = touched } end
   local variables, refused = manifest_variables(variables_before(fetch, made_available, reads))
   if variables == nil then return { where = declared.where, why = refused } end
+  local directory, directory_why, directory_where = directory_settings_of(fetch, made_available, place)
+  if directory_why ~= nil then return { where = directory_where, why = directory_why } end
   local digest, failed = source.sha256, nil
   if digest == nil then digest, failed = pinned_digest(source, key, place) end
   if digest == nil then return { where = declared.where, why = failed } end
   return { entry = { name = declared.name, url = source.url, sha256 = digest, variables = variables.variables,
-                     cacheVariables = variables.cacheVariables }, reads = reads }
+                     cacheVariables = variables.cacheVariables, directory = directory }, reads = reads }
 end
 
 local function value_in(entry, name)
@@ -476,8 +596,9 @@ end
 --- refused, by lowercased name, the carried ones in the order they were made available, and a blocker for each
 --- `FetchContent_Populate` they ran and each `FETCHCONTENT_*` variable they set.
 --- @param fetch the `fetch` field `trace.scan` returned
---- @param place `{ cmake, derived, read_dir, build, run_root, project }`, for a digest the declaration does not
---- give and the project root a local url may not lie in
+--- @param place `{ cmake, derived, read_dir, build, run_root, project, implicit_includes }`, for a digest the
+--- declaration does not give, the project root a local url may not lie in, and the set of the compilers' own
+--- include directories, which an inherited include drops as CMake does
 --- @return `{ carried = { [name] = entry }, order = names, refused = { [name] = { where, why } }, blockers }`
 local function of(fetch, place)
   local out = { carried = {}, order = {}, refused = {}, blockers = {} }

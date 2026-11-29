@@ -306,6 +306,18 @@ local function target_blockers(target, reply, root, translated_entry, writes, ru
   end
 end
 
+--- What blocks a build directory a fetched entry's `directory` includes, as a target's include of it would block.
+local function directory_include_blockers(entries, writes, out)
+  for _, entry in ipairs(entries or {}) do
+    for _, include in ipairs(entry.directory ~= nil and entry.directory.includes or {}) do
+      if type(include) == "table" and not is_a_carried_fetch_directory(include.build, writes) then
+        out[#out + 1] = build_include_blocker({ name = entry.name }, "CMakeLists.txt", { path = include.build },
+                                              include.build, writes)
+      end
+    end
+  end
+end
+
 --- Every construct of the read model a migration cannot carry, in core's blocker shape.
 --- @param translated what `migrate_translate.translate` returned
 --- @param writes what the read's configure wrote, from `migrate_read.read`
@@ -323,6 +335,7 @@ local function of(reply, root, translated, writes, run_targets, fetched)
   for _, name in ipairs(names) do
     target_blockers(reply.targets[name], reply, root, entries[name], writes, run_targets, fetched, out)
   end
+  directory_include_blockers(translated.config.fetched, writes, out)
   return out
 end
 
