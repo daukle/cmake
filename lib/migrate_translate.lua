@@ -144,20 +144,23 @@ local function carried_build_directory(path, reply, writes, carried)
   return { build = directory }
 end
 
---- @implNote a fetched project's own directories reach a target through its link to that project, which the
---- generated build links again, so naming them as well would only spell FetchContent's layout into the manifest.
-local function is_a_carried_fetch_directory(path, reply, writes)
+--- A directory of a fetch the migration carries, as `{ build }` below FetchContent's default `_deps`, else nil.
+--- @implNote named although the link brings it again, because the plan compares include order: protobuf's
+--- `libprotoc` includes abseil's source before a project directory a later link passes on.
+local function carried_fetch_directory(path, reply, writes)
   local directory = plan.build_relative(path, reply.source_root, reply.build_root)
   local name = directory ~= nil and plan.fetched_place_of(directory) or nil
-  return name ~= nil and (writes.carried_fetches or {})[name] == true
+  if name == nil or not (writes.carried_fetches or {})[name] then return nil end
+  return { build = directory }
 end
 
 --- The group's include directories, plain or `SYSTEM` as `system` asks.
 local function include_paths(group, reply, root, system, writes, carried)
   local paths = {}
   for _, include in ipairs(group.includes or {}) do
-    if (include.isSystem == true) == system and not is_a_carried_fetch_directory(include.path, reply, writes) then
-      local relative = carried_build_directory(include.path, reply, writes, carried)
+    if (include.isSystem == true) == system then
+      local relative = carried_fetch_directory(include.path, reply, writes)
+                       or carried_build_directory(include.path, reply, writes, carried)
                        or plan.project_relative(include.path, reply.source_root, root)
       if relative ~= nil then paths[#paths + 1] = relative end
     end

@@ -15,4 +15,6 @@ set(UNRELATED_SETTING 1)
 FetchContent_MakeAvailable(dep)
 
 add_executable(app main.c)
-target_link_libraries(app PRIVATE dep::dep)
+add_library(extra STATIC extra/extra.c)
+target_include_directories(extra PUBLIC extra/include)
+target_link_libraries(app PRIVATE dep::dep extra)
