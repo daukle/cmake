@@ -30,10 +30,10 @@ version = "4.4"
 | `minimumRequired` | `"3.20"` | the project's own `cmake_minimum_required`, a version or a range such as `"3.10...3.21"`, which decides the policies CMake builds under; below 3.5 is refused on CMake 4 |
 | `kind` | `"executable"` | `"executable"` or `"library"` |
 | `sources` | per language | globs, relative to the project, resolved with `CONFIGURE_DEPENDS`. `c` defaults to `["src/*.c"]`, `c++` to `["src/*.cpp", "src/*.cc", "src/*.cxx"]`, both to all four |
-| `includes` | none | directories added as `PRIVATE` include paths |
+| `includes` | none | directories added as `PRIVATE` include paths: a project directory, or `{ build = "include" }` for one in the build |
 | `defines` | none | compile definitions |
 | `standard` | none | the language standard, e.g. `17`; per language in a project of both |
-| `systemIncludes` | none | directories added as `PRIVATE` `SYSTEM` include paths, whose headers raise no warnings |
+| `systemIncludes` | none | directories added as `PRIVATE` `SYSTEM` include paths, whose headers raise no warnings; `{ build = "..." }` as in `includes` |
 | `compileOptions`, `linkOptions` | none | flags for the compiler and the linker, passed as written |
 | `features` | none | CMake compile features, e.g. `["c_std_11"]` |
 | `extensions` | CMake's | `true` or `false`, the compiler's language extensions; per language in a project of both |
@@ -47,6 +47,7 @@ version = "4.4"
 | `runArgs` | none | your program's argv under `cmake:run` and `cmake:run-<name>`, verbatim; see below |
 | `findPackages` | none | packages CMake finds on the HOST with `find_package`; see Dependencies |
 | `tests` | none | a list of tests that `cmake:test` runs through ctest; see Tasks |
+| `writtenFiles` | none | files the build writes into its build directory when it configures; see below |
 | `testArgs` | none | passed to ctest after its own flags, e.g. `["-R", "unit", "-j", "4"]` |
 | `targets` | none | a list of targets; see below. Declaring it moves every target key above onto each target |
 | `default` | the only executable | which executable `cmake:run` means, when there is more than one |
@@ -192,6 +193,26 @@ languages; a one-language project writes `compileOptions`. **A define, undefine 
 instead: the Visual Studio generator turns one into a setting of the whole target, so a C-only define
 would reach no C source. The migrator blocks a project whose per-language flags hold one.
 
+### Files the build writes
+
+`writtenFiles` lists files the generated build writes into its own build directory at configure
+time, before any target, which is how a header a target includes from `{ build = "include" }` gets
+there. Each entry is a `path` in the build directory and a `text`, a string or a list of parts, where
+a part is a string, `{ root = "build" }` for the build directory or `{ root = "project" }` for the
+project's own directory:
+
+```toml
+  [[toolchains.cmake.writtenFiles]]
+  path = "include/info.h"
+  text = ['#define DATA_DIR "', { root = "build" }, '/data"', "\n"]
+```
+
+A root part is spelled at configure time, so the text holds the right path on every host and in
+every build directory. Each entry renders one `file(WRITE)`, its literal parts as bracket arguments,
+so a text may hold any character; the project root is resolved first into an absolute path without
+`..`. The `path` may not climb out of the build, name the build root or end in `/`, and two entries
+may not write one path.
+
 ### Two CMake lines, and they are a behaviour boundary rather than old and new
 
 **CMake 4 refuses a project whose `cmake_minimum_required` is below 3.5.** Measured 2026-10-06
@@ -219,8 +240,8 @@ case does, for that reason rather than for convenience.
 errors: this plugin ships a table of exact releases with their published digests, and matching a
 range would mean resolving a version it has no digest for.
 
-Paths in `sources` and `includes` may not climb out of the project. An absolute path, a path
-holding `..`, and a backslash are all refused.
+Paths in `sources` and `includes` may not climb out of the project, and an include `{ build = "..." }`
+may not climb out of the build. An absolute path, a path holding `..`, and a backslash are all refused.
 
 **A key this toolchain does not know is refused, not ignored.** `buildtype` instead of `buildType`
 would otherwise build the wrong thing in silence.

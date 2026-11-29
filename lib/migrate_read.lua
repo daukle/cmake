@@ -1,6 +1,7 @@
 local file_api = daukle.require("lib/file_api")
 local plan = daukle.require("lib/plan")
 local migrate_tests = daukle.require("lib/migrate_tests")
+local trace = daukle.require("lib/trace")
 
 local READ_DIR = "migrate-read"
 local CMAKE_VERSION = "4.4"
@@ -66,27 +67,83 @@ local function configure_error_of(output, code)
   return table.concat(lines, " ")
 end
 
---- Configures the project's own CMake files once, with a file API query, and writes the old side
---- of the proof's plan.
+local function within(dir, name)
+  if dir == nil or dir == "." then return name end
+  return dir .. "/" .. name
+end
+
+--- Every include directory a target of the read takes from the build, relative to the build.
+local function build_include_directories(reply)
+  local directories, seen = {}, {}
+  for _, target in pairs(reply.targets) do
+    for _, group in ipairs(target.compileGroups or {}) do
+      for _, include in ipairs(group.includes or {}) do
+        local directory = plan.build_relative(include.path, reply.source_root, reply.build_root)
+        if directory ~= nil and not seen[directory] then
+          seen[directory] = true
+          directories[#directories + 1] = directory
+        end
+      end
+    end
+  end
+  return directories
+end
+
+--- What the read's configure wrote into the build: the trace's files and each include directory's listing.
+--- @implNote listed before `tests_of`, which builds on a multi-config generator only, so what is carried does
+--- not depend on the generator; a file a build step (`add_custom_command`, `PRE_BUILD`, `POST_BUILD`) writes
+--- into a carried directory is a recorded residual, not carried and not blocked.
+local function writes_of(context, reply, root, read_dir_in_project)
+  local traced = daukle.read(read_dir_in_project .. "/" .. trace.FILE)
+  local function read_source(relative) return daukle.read(within(context.dir, relative)) end
+  local writes = trace.scan(traced, { project = root, build = reply.build_root, read_dir = read_dir_in_project,
+                                      read_source = read_source })
+  writes.listings = trace.listings_of(read_dir_in_project, build_include_directories(reply))
+  return writes
+end
+
+--- Configures the project's own CMake files once, with a file API query and a trace of what they wrote.
 --- @param provision function(context, version, program) -> tool handle of `cmake` or `ctest`
---- @return { reply, root, tests, test_blockers }, or { configure_error } when the configure failed
+--- @return { reply, root, tests, test_blockers, writes }, or { configure_error } when the configure failed
 local function read(context, provision)
-  file_api.write_query(READ_DIR)
   local cmake = provision(context, CMAKE_VERSION, "cmake")
-  local configured = daukle.exec(cmake, { "-S", ".", "-B", read_dir_from_project(context),
-                                          "-DCMAKE_BUILD_TYPE=" .. BUILD_TYPE },
+  local read_dir = read_dir_from_project(context)
+  daukle.exec(cmake, { "-E", "rm", "-rf", read_dir }, { cwd = context.dir or "." })
+  file_api.write_query(READ_DIR)
+  local configured = daukle.exec(cmake, { "-S", ".", "-B", read_dir, "-DCMAKE_BUILD_TYPE=" .. BUILD_TYPE,
+                                          "--trace-expand", "--trace-format=json-v1",
+                                          "--trace-redirect=" .. read_dir .. "/" .. trace.FILE },
                                  { cwd = context.dir or ".", capture = true, check = false })
   if configured.code ~= 0 then
     return { configure_error = configure_error_of((configured.stderr or "") .. "\n" .. (configured.stdout or ""),
                                                   configured.code) }
   end
-  local reply = file_api.read_reply(derived_of(context) .. "/" .. READ_DIR, BUILD_TYPE)
+  local read_dir_in_project = derived_of(context) .. "/" .. READ_DIR
+  local reply = file_api.read_reply(read_dir_in_project, BUILD_TYPE)
   local root = instance_root_of(reply)
+  local writes = writes_of(context, reply, root, read_dir_in_project)
   local listed = tests_of(cmake, provision(context, CMAKE_VERSION, "ctest"), READ_DIR, BUILD_TYPE)
   local tests, test_blockers = migrate_tests.of(listed, reply, root)
-  daukle.write{ path = READ_DIR .. "/" .. plan.FILE, text = plan.text(reply, root, plan_lines(tests)) }
-  return { reply = reply, root = root, tests = tests, test_blockers = test_blockers }
+  return { reply = reply, root = root, tests = tests, test_blockers = test_blockers, writes = writes,
+           read_dir = read_dir_in_project }
 end
 
-return { read = read, tests_of = tests_of, plan_lines = plan_lines, READ_DIR = READ_DIR, CMAKE_VERSION = CMAKE_VERSION, BUILD_TYPE = BUILD_TYPE,
-         derived_of = derived_of }
+--- The plan's line for each file the translation carries, read back from what the configure wrote.
+local function written_lines(read, written_files)
+  local lines = {}
+  for _, file in ipairs(written_files or {}) do
+    local text = daukle.read(read.read_dir .. "/" .. file.path)
+    lines[#lines + 1] = trace.plan_line(file.path, trace.parts_of(text, read.reply.build_root, read.root))
+  end
+  return lines
+end
+
+--- Writes the old side of the proof's plan, once the translation has said which files it carries.
+local function write_plan(read, written_files)
+  daukle.write{ path = READ_DIR .. "/" .. plan.FILE,
+                text = plan.text(read.reply, read.root, plan_lines(read.tests),
+                                 written_lines(read, written_files)) }
+end
+
+return { read = read, write_plan = write_plan, tests_of = tests_of, plan_lines = plan_lines, READ_DIR = READ_DIR,
+         CMAKE_VERSION = CMAKE_VERSION, BUILD_TYPE = BUILD_TYPE, derived_of = derived_of }

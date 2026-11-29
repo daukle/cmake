@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(variablepath LANGUAGES C)
+set(GEN ${CMAKE_BINARY_DIR}/gen)
+file(WRITE ${GEN}/config.h "#define X 1\n")
+add_executable(app main.c)
+target_include_directories(app PRIVATE ${GEN})

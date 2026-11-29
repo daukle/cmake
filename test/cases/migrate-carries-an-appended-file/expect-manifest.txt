@@ -1,0 +1,4 @@
+path = "generated/paths.h"
+text = ["#define DATA_DIR \"", { root = "build" }, "/data\"\n#define SOURCE_DIR \"", { root = "project" }, "\"\n"]
+
+build = "generated"
