@@ -179,8 +179,7 @@ end
 local function define_of(text, reply, root)
   local name, value = string.match(text, '^([%a_][%w_]*)="(.*)"$')
   if name == nil or string.find(value, '"', 1, true) ~= nil then return text end
-  local is_absolute = string.match(value, "^/") ~= nil or string.match(value, "^%a:/") ~= nil
-  local relative = is_absolute and plan.project_relative(value, reply.source_root, root) or nil
+  local relative = plan.is_absolute(value) and plan.project_relative(value, reply.source_root, root) or nil
   if relative ~= nil and string.find(relative, "[,>]") == nil and not values.escapes_cmake(relative) then
     return { name = name, path = relative }
   end

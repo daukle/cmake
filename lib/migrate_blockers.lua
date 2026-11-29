@@ -202,6 +202,30 @@ local function is_one_group_per_language(target)
   return settings_of(groups[1]) == settings_of(groups[2]) and compiles_each_source_as_its_extension(target)
 end
 
+--- The targets a link or an object library's objects already make a target depend on, by name.
+local function link_dependencies_of(target, reply)
+  local implied = {}
+  for _, link in ipairs(target.linkLibraries or {}) do
+    if link.id ~= nil then implied[plan.name_of_id(link.id)] = true end
+  end
+  for _, source in ipairs(target.sources or {}) do
+    local library = plan.object_library_of(source, reply)
+    if library ~= nil then implied[library] = true end
+  end
+  return implied
+end
+
+--- @implNote a dependency no link implies came from `add_dependencies`, which the translation drops.
+local function added_dependency_blockers(target, where, reply, out)
+  local implied = link_dependencies_of(target, reply)
+  for _, name in ipairs(plan.dependency_names(reply, target)) do
+    if not implied[name] then
+      out[#out + 1] = blocker(target.name, where, string.format("depends on %s through add_dependencies, which"
+                              .. " daukle/cmake does not declare", name), LOGIC_ROW)
+    end
+  end
+end
+
 local UTILITY_WHY = "is a UTILITY target, which daukle/cmake does not declare"
 
 --- What blocks a `UTILITY` target the migration does not carry as a run target, or nil when it does.
@@ -230,6 +254,7 @@ local function target_blockers(target, reply, root, translated_entry, writes, ru
   source_blockers(target, where, reply, root, writes, out)
   include_blockers(target, where, reply, root, writes, out)
   imported_link_blockers(target, where, reply, out)
+  added_dependency_blockers(target, where, reply, out)
   if #(target.compileGroups or {}) > 1 and not is_one_group_per_language(target) then
     out[#out + 1] = blocker(target.name, where, "compiles its sources with different settings, and a"
                             .. " daukle/cmake target has one set", REQUIREMENTS_ROW)

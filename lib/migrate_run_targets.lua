@@ -1,18 +1,26 @@
 local migrate_tests = daukle.require("lib/migrate_tests")
+local plan = daukle.require("lib/plan")
 
---- The `add_custom_target` keywords other than `COMMAND` that each open a list of values.
-local LIST_KEYWORDS = {
-  DEPENDS = true, WORKING_DIRECTORY = true, COMMENT = true, BYPRODUCTS = true, SOURCES = true, JOB_POOL = true,
+--- The `add_custom_target` keywords other than `COMMAND` that take values: `DEPENDS`, `BYPRODUCTS` and
+--- `SOURCES` a list, the others one.
+local VALUE_KEYWORDS = {
+  DEPENDS = true, BYPRODUCTS = true, SOURCES = true, WORKING_DIRECTORY = true, COMMENT = true, JOB_POOL = true,
+  JOB_SERVER_AWARE = true,
 }
 
 --- The keywords that stand alone, and whether a run target may hold each.
-local FLAG_KEYWORDS = {
-  VERBATIM = true, USES_TERMINAL = true, COMMAND_EXPAND_LISTS = false, JOB_SERVER_AWARE = false,
-}
+local FLAG_KEYWORDS = { VERBATIM = true, USES_TERMINAL = true, COMMAND_EXPAND_LISTS = false }
 
-local REFUSED_LISTS = { "BYPRODUCTS", "SOURCES", "JOB_POOL" }
+local REFUSED_VALUE_KEYWORDS = { "BYPRODUCTS", "SOURCES", "JOB_POOL", "JOB_SERVER_AWARE" }
+
+--- What the generated run target drops and the migration reports, each a keyword the original held.
+local DROPPED_KEYWORDS = { COMMENT = "lists", USES_TERMINAL = "flags" }
 
 local TARGET_FILE = "^%$<TARGET_FILE:([^<>]+)>$"
+
+--- @implNote without `VERBATIM` a word reaches the build's shell as written, while the generated run
+--- target is always `VERBATIM`, so only a word no shell reads differently means the same in both.
+local SHELL_INERT = "^[%w_%.%-/:+=,@]+$"
 
 --- The words of one `add_custom_target`, after its name, as `{ all, commands, lists, flags }`.
 --- @implNote CMake takes the words before the first keyword as a command of their own.
@@ -24,7 +32,7 @@ local function sections_of(words)
     if word == "COMMAND" then
       current = {}
       parsed.commands[#parsed.commands + 1] = current
-    elseif LIST_KEYWORDS[word] then
+    elseif VALUE_KEYWORDS[word] then
       current = parsed.lists[word] or {}
       parsed.lists[word] = current
     elseif FLAG_KEYWORDS[word] ~= nil then
@@ -40,11 +48,10 @@ local function sections_of(words)
   return parsed
 end
 
---- The keywords a run target may not hold, as one phrase, else nil.
 local function refused_keywords_of(parsed)
   local held = {}
   if parsed.all then held[#held + 1] = "ALL" end
-  for _, keyword in ipairs(REFUSED_LISTS) do
+  for _, keyword in ipairs(REFUSED_VALUE_KEYWORDS) do
     if parsed.lists[keyword] ~= nil then held[#held + 1] = keyword end
   end
   local flags = {}
@@ -82,8 +89,37 @@ local function program_of(parsed, reply, refuse)
   return target
 end
 
-local function is_absolute(path)
-  return string.match(path, "^/") ~= nil or string.match(path, "^%a:[/\\]") ~= nil
+--- @implNote a dependency `add_dependencies` adds, in either direction, is in the file API and not in the
+--- words, and the generated run target carries neither.
+local function dependency_refusals(name, utility, target, reply, refuse)
+  for _, dependency in ipairs(plan.dependency_names(reply, utility)) do
+    if dependency ~= target then refuse("depends on " .. dependency .. " through add_dependencies") end
+  end
+  local dependents = {}
+  for other_name, other in pairs(reply.targets) do
+    if plan.is_listed(other) then
+      for _, dependency in ipairs(plan.dependency_names(reply, other)) do
+        if dependency == name then dependents[#dependents + 1] = other_name end
+      end
+    end
+  end
+  table.sort(dependents)
+  for _, dependent in ipairs(dependents) do refuse("is depended on by " .. dependent) end
+end
+
+local function shell_refusals(parsed, refuse)
+  if parsed.flags.VERBATIM then return end
+  local command = parsed.commands[1] or {}
+  for index = 2, #command do
+    if string.match(command[index], SHELL_INERT) == nil then
+      refuse('passes "' .. command[index] .. '" without VERBATIM, where a shell reads it')
+    end
+  end
+  for _, directory in ipairs(parsed.lists.WORKING_DIRECTORY or {}) do
+    if string.match(directory, SHELL_INERT) == nil then
+      refuse('runs in "' .. directory .. '" without VERBATIM, where a shell reads it')
+    end
+  end
 end
 
 --- @implNote without one CMake runs the command in the binary directory of the directory that declared
@@ -96,11 +132,19 @@ local function directory_path(parsed, utility, reply, refuse)
     refuse('runs in "' .. table.concat(written, ";") .. '", which is not one directory')
     return binary
   end
-  if is_absolute(written[1]) then return written[1] end
+  if plan.is_absolute(written[1]) then return written[1] end
   return binary .. "/" .. written[1]
 end
 
---- One declared custom target as a run target, and each phrase naming what is refused in it.
+local function dropped_keywords_of(parsed)
+  local dropped = {}
+  for keyword, section in pairs(DROPPED_KEYWORDS) do
+    if parsed[section][keyword] ~= nil then dropped[#dropped + 1] = keyword end
+  end
+  table.sort(dropped)
+  return dropped
+end
+
 local function run_target_of(name, declared, utility, reply, root)
   local parsed = sections_of(declared.words)
   local refused = {}
@@ -114,10 +158,12 @@ local function run_target_of(name, declared, utility, reply, root)
       args[#args + 1] = migrate_tests.argument_of(parsed.commands[1][index], reply, root, refuse)
     end
   end
+  shell_refusals(parsed, refuse)
   local directory, outside = migrate_tests.directory_of(directory_path(parsed, utility, reply, refuse), reply, root)
   if outside ~= nil then refuse(outside) end
+  dependency_refusals(name, utility, target, reply, refuse)
   return { name = name, target = target, args = args, workingDirectory = directory,
-           commented = parsed.lists.COMMENT ~= nil }, refused
+           dropped = dropped_keywords_of(parsed) }, refused
 end
 
 --- Every `add_custom_target` that runs a built program, as `daukle/cmake` declares a run target, and why
@@ -134,8 +180,8 @@ local function of(custom_targets, reply, root)
         refused[name] = { why = table.concat(phrases, ", "), where = declared.where }
       else
         carried[#carried + 1] = run_target
-        if run_target.commented then
-          notes[#notes + 1] = string.format("not migrated: the COMMENT of the run target %s in %s", name,
+        for _, keyword in ipairs(run_target.dropped) do
+          notes[#notes + 1] = string.format("not migrated: the %s of the run target %s in %s", keyword, name,
                                             declared.where)
         end
       end
@@ -160,7 +206,6 @@ local function plan_lines(run_targets)
   return lines
 end
 
---- The `runTargets` entries of the manifest.
 local function manifest_entries(run_targets)
   local entries = {}
   for index, run_target in ipairs(run_targets) do

@@ -1,7 +1,7 @@
 local FILE = "plan.txt"
 
 local function is_absolute(path)
-  return string.match(path, "^/") ~= nil or string.match(path, "^%a:") ~= nil
+  return string.match(path, "^/") ~= nil or string.match(path, "^%a:[/\\]") ~= nil
 end
 
 --- @implNote both sides of a proof must spell one file one way, and CMake reports a path through
@@ -165,6 +165,24 @@ local function is_listed(target)
   return not target.isGeneratorProvided and target.name ~= "ALL_BUILD" and target.name ~= "ZERO_CHECK"
 end
 
+--- The project targets a target depends on, by name and sorted, CMake's own left out: what a link, a run
+--- target's `DEPENDS` and `add_dependencies` build before it.
+local function dependency_names(reply, target)
+  local names = {}
+  for _, dependency in ipairs(target.dependencies or {}) do
+    local name = name_of_id(dependency.id)
+    if reply.targets[name] ~= nil and is_listed(reply.targets[name]) then names[#names + 1] = name end
+  end
+  table.sort(names)
+  return names
+end
+
+local function dependency_lines(reply, target)
+  local lines = {}
+  for index, name in ipairs(dependency_names(reply, target)) do lines[index] = "  dependency " .. name end
+  return lines
+end
+
 local function append(lines, more)
   for _, line in ipairs(more) do lines[#lines + 1] = line end
 end
@@ -175,11 +193,15 @@ local function target_block(reply, target, project_root)
   local roots = { base = reply.source_root, project = project_root, build = normalised(reply.build_root) }
   local lines = { string.format("target %s %s", target.name, target.type),
                   "  output " .. (target.nameOnDisk or "-") }
-  if target.type == "UTILITY" then return table.concat(lines, "\n") end
+  if target.type == "UTILITY" then
+    append(lines, dependency_lines(reply, target))
+    return table.concat(lines, "\n")
+  end
   append(lines, source_lines(reply, target, roots))
   for _, group in ipairs(target.compileGroups or {}) do append(lines, group_lines(group, roots)) end
   append(lines, link_lines(reply, target))
   append(lines, flag_lines(target))
+  append(lines, dependency_lines(reply, target))
   return table.concat(lines, "\n")
 end
 
@@ -219,7 +241,8 @@ local function project_relative(path, base, project_root)
   return below(absolute(path, base), normalised(project_root))
 end
 
-return { FILE = FILE, text = text, normalised = normalised, project_relative = project_relative,
+return { FILE = FILE, text = text, is_absolute = is_absolute, normalised = normalised, project_relative = project_relative,
          build_relative = build_relative,
          name_of_id = name_of_id, is_project_interface = is_project_interface, is_listed = is_listed,
+         dependency_names = dependency_names,
          is_dashboard_target = is_dashboard_target, object_library_of = object_library_of }

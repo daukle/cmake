@@ -266,8 +266,7 @@ for _, target in ipairs(target_tasks) do
   taken_by_a_target[target.task] = true
 end
 
---[[ A run target is built like any target, and building it runs its program.
-     @implNote one named like an executable's run task, as `run-x` for `x` is, takes that task: it is
+--[[ @implNote a run target named like an executable's run task, as `run-x` for `x` is, takes that task: it is
      the project's own word for running `x`, and both would otherwise claim one name. One named like a
      target or a lifecycle verb is refused by the run's read, so it is left out here. ]]
 local run_target_tasks = {}

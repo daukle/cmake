@@ -33,9 +33,6 @@ local function needs_build(tests)
   return false
 end
 
-local function is_absolute(path)
-  return string.match(path, "^/") ~= nil or string.match(path, "^%a:[/\\]") ~= nil
-end
 
 local function target_of_program(program, reply)
   local wanted = plan.normalised(program)
@@ -123,7 +120,7 @@ end
 --- A configured argument as `daukle/cmake` declares one: a string, `{ build }` or `{ path }`.
 --- @param refuse function(why), called for what the argument holds that cannot be carried
 local function argument_of(text, reply, root, refuse)
-  if is_absolute(text) then
+  if plan.is_absolute(text) then
     local in_build = build_relative(text, reply.build_root)
     if in_build ~= nil then
       if refused_in_path(in_build, refuse) then return text end

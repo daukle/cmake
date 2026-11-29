@@ -28,7 +28,6 @@ local function visibility_groups(private, public, interface)
   return groups
 end
 
---- The directories in the build that the programs run in, each once and not one already in `seen`.
 --- @implNote CMake creates a binary directory only for `add_subdirectory`, which the flattened build
 --- has none of, so each directory a test or a run target runs in is created by the generated file itself.
 local function build_directories_of(programs, seen)

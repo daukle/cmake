@@ -35,9 +35,7 @@ local function below(path, root)
   return nil
 end
 
-local function is_absolute(path)
-  return string.match(path, "^/") ~= nil or string.match(path, "^%a:[/\\]") ~= nil
-end
+local is_absolute = plan.is_absolute
 
 --- @implNote on Windows a configure may spell the drive letter of a root in either case.
 local function spellings_of(root)

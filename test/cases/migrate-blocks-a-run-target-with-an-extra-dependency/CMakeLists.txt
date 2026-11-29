@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(extra LANGUAGES C)
+add_executable(app main.c)
+add_executable(gen main.c)
+add_custom_target(run-app COMMAND $<TARGET_FILE:app> DEPENDS app VERBATIM)
+add_dependencies(run-app gen)

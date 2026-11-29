@@ -1,1 +1,2 @@
 not migrated: the COMMENT of the run target run-reader in tests/CMakeLists.txt:2
+not migrated: the USES_TERMINAL of the run target reader-here in tests/CMakeLists.txt:12

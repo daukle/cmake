@@ -443,7 +443,9 @@ builds the run target and so builds and runs its program. **One named `run-<targ
 target's own `cmake:run-<target>`**, which then runs the program with the run target's arguments
 rather than `runArgs`: it is the project's own word for running it, and the two would otherwise
 claim one name. A run target's `name` holds letters, digits, `.`, `_` and `-`, may not be a target's
-name in any case, nor `build`, `run`, `configure`, `test` or `plan`, and two may not share one.
+name in any case, nor `build`, `run`, `configure`, `test` or `plan`, nor a target CMake declares itself
+(`all`, `clean`, `help`, `install`, `package`, `ALL_BUILD`, `ZERO_CHECK`, `RUN_TESTS` and the like, and with
+`dashboard` a `Nightly`, `Experimental` or `Continuous` one), and two may not share one.
 
 `cmake:build`, `cmake:run` and `cmake:test` are named through `daukle/lifecycle`, which this plugin requires
 and which checks each declaration against the contract its name promises. `cmake:configure` is
