@@ -120,6 +120,9 @@ endif()
 ]]
 
 --- The comparison of the archive's files with the blobs the read's checkout committed, by path and blob id.
+--- @implNote `hash-object --stdin-paths` takes a relative path from the top of whatever repository encloses
+--- its directory, and the migrated project is usually one, so every path is given absolute and git runs in
+--- the read's checkout, the same repository `ls-files` reads.
 local BLOB_COMPARISON = [[
 execute_process(COMMAND git -C "${checked_out}" ls-files -s OUTPUT_VARIABLE index RESULT_VARIABLE code)
 if(NOT code EQUAL 0)
@@ -131,10 +134,16 @@ list(REMOVE_ITEM in_checkout "")
 list(SORT in_checkout)
 file(GLOB_RECURSE files RELATIVE "${extracted_root}" "${extracted_root}/*")
 list(SORT files)
-string(REPLACE ";" "\n" paths "${files}")
+list(TRANSFORM files PREPEND "${extracted_root}/" OUTPUT_VARIABLE absolute_files)
+string(REPLACE ";" "\n" paths "${absolute_files}")
 file(WRITE "${extracted_root}.paths" "${paths}\n")
-execute_process(COMMAND git hash-object --no-filters --stdin-paths INPUT_FILE "${extracted_root}.paths"
-                WORKING_DIRECTORY "${extracted_root}" OUTPUT_VARIABLE ids OUTPUT_STRIP_TRAILING_WHITESPACE)
+execute_process(COMMAND git -C "${checked_out}" hash-object --no-filters --stdin-paths
+                INPUT_FILE "${extracted_root}.paths" OUTPUT_VARIABLE ids RESULT_VARIABLE code
+                OUTPUT_STRIP_TRAILING_WHITESPACE)
+if(NOT code EQUAL 0)
+  file(WRITE "${result}" "error could not be hashed by git: hash-object exited ${code}")
+  return()
+endif()
 string(REPLACE "\n" ";" ids "${ids}")
 set(in_archive "")
 foreach(file id IN ZIP_LISTS files ids)
