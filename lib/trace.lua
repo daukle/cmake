@@ -336,52 +336,119 @@ local function scan(trace_text, roots)
   return { written = written, configured = configured, custom_targets = state.custom_targets }
 end
 
-local function files_below(directory, prefix, out)
+--- What a configure leaves in a build directory that no compiler reads, by build-relative path.
+--- @implNote CMake's own bookkeeping is named by the directories and files each generator writes, and a
+--- project's package files by extension: pkg-config reads a `.pc` and CMake a `.cmake`. A `.map` is not
+--- among them, because a link option may name a linker script, so one a configure wrote is carried or
+--- blocks like any other file; protobuf's `cmaketest.map` is removed by the configure that wrote it.
+local UNREAD = {
+  root_directories = { [".cmake"] = true, _deps = true },
+  root_files = { [FILE] = true },
+  directories = { CMakeFiles = true, CMakeScripts = true, Testing = true },
+  files = { ["CMakeCache.txt"] = true, Makefile = true, [".ninja_deps"] = true, [".ninja_log"] = true,
+            ["DartConfiguration.tcl"] = true, ["compile_commands.json"] = true },
+  extensions = { cmake = true, pc = true, ninja = true, sln = true, vcxproj = true, filters = true },
+  directory_extensions = { xcodeproj = true },
+}
+
+local function segments_of(path)
+  local segments = {}
+  for segment in string.gmatch(path, "[^/]+") do
+    if segment ~= "." then segments[#segments + 1] = segment end
+  end
+  return segments
+end
+
+local function is_unread_directory_name(segment, depth)
+  return UNREAD.directories[segment] or (depth == 1 and UNREAD.root_directories[segment])
+         or UNREAD.directory_extensions[string.match(segment, "%.([^.]+)$") or ""] or false
+end
+
+--- Whether a directory relative to the build is, or lies in, one of CMake's own.
+local function is_unread_directory(path)
+  for depth, segment in ipairs(segments_of(path)) do
+    if is_unread_directory_name(segment, depth) then return true end
+  end
+  return false
+end
+
+--- Whether a file relative to the build is one no compiler reads.
+local function is_unread_file(path)
+  local segments = segments_of(path)
+  local name = table.remove(segments)
+  if name == nil then return false end
+  for depth, segment in ipairs(segments) do
+    if is_unread_directory_name(segment, depth) then return true end
+  end
+  if UNREAD.files[name] or (#segments == 0 and UNREAD.root_files[name]) then return true end
+  return UNREAD.extensions[string.match(name, "%.([^.]+)$") or ""] == true
+end
+
+local function within(directory, name)
+  if directory == "." or directory == "" then return name end
+  return directory .. "/" .. name
+end
+
+--- @param base the listed directory relative to the build, which decides what is CMake's own
+local function files_below(directory, base, prefix, out)
   for _, entry in ipairs(daukle.list(directory) or {}) do
     local relative = prefix == "" and entry.name or (prefix .. "/" .. entry.name)
-    if entry.kind == "directory" then
-      files_below(directory .. "/" .. entry.name, relative, out)
-    else
+    if entry.kind ~= "directory" then
       out[#out + 1] = relative
+    elseif not is_unread_directory(within(base, relative)) then
+      files_below(directory .. "/" .. entry.name, base, relative, out)
     end
   end
   return out
 end
 
---- The files in each build directory, by its path relative to the build.
+--- The files in each build directory, by its path relative to the build, CMake's own directories left out.
 --- @param read_dir the read's build directory, relative to the project
 local function listings_of(read_dir, directories)
   local listings = {}
-  for _, directory in ipairs(directories) do listings[directory] = files_below(read_dir .. "/" .. directory, "", {}) end
+  for _, directory in ipairs(directories) do
+    listings[directory] = files_below(within(read_dir, directory), directory, "", {})
+  end
   return listings
+end
+
+--- What one file the read's configure left in a build directory amounts to: `{ carried = path }`, `{ skipped }`
+--- for one no compiler reads, or the reason it blocks, `{ blocked }`, `{ configured }` or `{ unknown }`.
+local function file_state(writes, path)
+  local configured, written = writes.configured[path], writes.written[path]
+  if is_unread_file(path) then return { skipped = true } end
+  if configured ~= nil then
+    return { configured = { path = path, template = configured.template, where = configured.where } }
+  end
+  if written == nil or values.escapes_cmake(path) then return { unknown = path } end
+  if written.refused ~= nil then
+    return { blocked = { path = path, where = written.where, why = written.refused } }
+  end
+  if written.unspellable then
+    return { blocked = { path = path, where = written.where,
+                         why = "holds a path into the build that the migration cannot spell" } }
+  end
+  return { carried = path }
 end
 
 --- What one build directory a target uses held when the read's configure finished.
 --- @param writes `{ written, configured, listings }`, from `scan` and `listings_of`
---- @param directory relative to the build directory
---- @return `{ carried = paths }` when each file in it is a written file the migration can carry,
---- `{ blocked = { path, where, why } }` naming the first that is not, `{ configured = { path, template,
---- where } }` when `configure_file` wrote one, else `{}`
+--- @param directory relative to the build directory, `.` for the build root
+--- @return `{ carried = paths }` when each file in it is a written file the migration can carry or one no
+--- compiler reads, `{ blocked = { path, where, why } }` naming the first written file that is not,
+--- `{ configured = { path, template, where } }` when `configure_file` wrote one, `{ unknown = path }` for a
+--- file nothing the trace names wrote, else `{}`
 local function directory_state(writes, directory)
-  if values.escapes_cmake(directory) then return {} end
+  if values.escapes_cmake(directory) or is_unread_directory(directory) then return {} end
   local paths = {}
   for _, file in ipairs(writes.listings[directory] or {}) do
-    local path = directory .. "/" .. file
-    local configured, written = writes.configured[path], writes.written[path]
-    if configured ~= nil then
-      return { configured = { path = path, template = configured.template, where = configured.where } }
+    local state = file_state(writes, within(directory, file))
+    if state.carried ~= nil then
+      paths[#paths + 1] = state.carried
+    elseif not state.skipped then
+      return state
     end
-    if written == nil or values.escapes_cmake(path) then return {} end
-    if written.refused ~= nil then
-      return { blocked = { path = path, where = written.where, why = written.refused } }
-    end
-    if written.unspellable then
-      return { blocked = { path = path, where = written.where,
-                           why = "holds a path into the build that the migration cannot spell" } }
-    end
-    paths[#paths + 1] = path
   end
-  if #paths == 0 then return {} end
   return { carried = paths }
 end
 

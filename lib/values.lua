@@ -115,8 +115,7 @@ local function include_list(value, key)
   end
   for _, include in ipairs(value) do
     if is_build_table(include) then
-      checked_build_path(include.build, key, "directories", "directory",
-                         "the whole build, which a target does not include: name a directory in it")
+      path_list({ include.build }, key, "directories", "directory", "the build directory")
     elseif type(include) == "table" then
       error(string.format('"%s" holds a table, and an include table is { build = "..." } and nothing else',
                           key), 0)
@@ -243,6 +242,7 @@ return {
   cmake_text_list = cmake_text_list,
   path_list = path_list,
   checked_build_path = checked_build_path,
+  names_the_build_root = names_the_build_root,
   is_build_table = is_build_table,
   count_of = count_of,
   include_list = include_list,

@@ -1,3 +1,5 @@
+local values = daukle.require("lib/values")
+
 local RUNTIME_DIRECTORY = "bin"
 
 local NAME_LIST_PROPERTIES = {
@@ -208,6 +210,7 @@ local function render(spec)
   end
 
   local function include_word(include)
+    if type(include) == "table" and values.names_the_build_root(include.build) then return '"${CMAKE_BINARY_DIR}"' end
     if type(include) == "table" then return string.format('"${CMAKE_BINARY_DIR}/%s"', include.build) end
     return source_path(include)
   end
