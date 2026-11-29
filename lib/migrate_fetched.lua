@@ -395,7 +395,7 @@ local function setting_of(command, word)
   if command == "add_definitions" then
     local define = definition_of_flag(word)
     if define ~= nil then return "defines", define end
-    return "compileOptions", word
+    return "defineFlags", word
   end
   if command == "add_compile_definitions" then return "defines", (string.gsub(word, "^%-D", "")) end
   return SETTING_OF_COMMAND[command], word
@@ -461,14 +461,21 @@ end
 --- @implNote a call counts when it ran before the make-available in its directory or an ancestor: an ancestor's
 --- call that ran before it ran before the directory was added, and a directory's settings are not scoped by a
 --- function or a `block()`.
+--- @implNote an `add_definitions` word that is not a definition goes in front of every compile option, because CMake
+--- writes a directory's define flags right after `CMAKE_<LANG>_FLAGS` and ahead of its `COMPILE_OPTIONS`: measured
+--- with MSVC, `add_compile_options(/W3)`, `add_definitions(/GR- -DX=1)`, `add_compile_options(/Zc:wchar_t)` compile
+--- with `-MD /GR-`, then `/W3`, then `/Zc:wchar_t`.
 local function directory_settings_of(fetch, made_available, place)
-  local settings = { includes = {}, compileOptions = {}, defines = {}, linkOptions = {} }
+  local settings = { includes = {}, defineFlags = {}, compileOptions = {}, defines = {}, linkOptions = {} }
   for _, call in ipairs(fetch.directory_calls) do
     if call.order < made_available.order and is_within(made_available.directory, call.directory) then
       local why = add_directory_call(settings, call, place)
       if why ~= nil then return nil, why, call.where end
     end
   end
+  local options = settings.defineFlags
+  for _, option in ipairs(settings.compileOptions) do options[#options + 1] = option end
+  settings.compileOptions, settings.defineFlags = options, {}
   local directory = {}
   for key, list in pairs(settings) do
     if #list > 0 then directory[key] = list end
