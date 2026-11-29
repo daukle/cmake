@@ -46,6 +46,7 @@ version = "4.4"
 | `configureArgs`, `buildArgs` | none | passed through verbatim to CMake's configure and build steps; see below |
 | `runArgs` | none | your program's argv under `cmake:run` and `cmake:run-<name>`, verbatim; see below |
 | `findPackages` | none | packages CMake finds on the HOST with `find_package`; see Dependencies |
+| `fetched` | none | third-party CMake projects the build fetches by `url` and `sha256` and builds with it; see Dependencies |
 | `tests` | none | a list of tests that `cmake:test` runs through ctest; see Tasks |
 | `writtenFiles` | none | files the build writes into its build directory when it configures; see below |
 | `runTargets` | none | CMake targets that run an executable the build produces, each with a task; see Tasks |
@@ -397,6 +398,37 @@ because which targets a package provides is known only once CMake has found it. 
 shape the target links every one, as it links every fetched package. **Nothing is provisioned**:
 the package must be installed where CMake looks, so a project using one builds only on a host that
 has it, and a missing package fails `cmake:configure` with CMake's own message.
+
+**A third-party CMake project the build downloads is listed in `fetched`**, which is not a daukle
+module and needs no `[sources]` entry:
+
+```toml
+[[toolchains.cmake.fetched]]
+name    = "absl"
+url     = "https://github.com/abseil/abseil-cpp/archive/20250512.1.tar.gz"
+sha256  = "..."
+targets = ["absl::base", "absl::strings"]
+
+  [toolchains.cmake.fetched.variables]
+  ABSL_PROPAGATE_CXX_STD = "ON"
+
+  [toolchains.cmake.fetched.cacheVariables]
+  ABSL_ENABLE_INSTALL = { value = "ON", type = "BOOL" }
+```
+
+Each entry renders its `cacheVariables` as `set(<name> "<value>" CACHE <type> "" FORCE)`, its
+`variables` as `set(<name> "<value>")`, both sorted by name, then one `FetchContent_Declare(<name> URL
+... URL_HASH SHA256=...)`; after every entry one `FetchContent_MakeAvailable` names them all, so a
+project the fetched one would fetch by the same name takes this declaration. `include(FetchContent)`
+is written once, shared with `dependencies`. `name` is the CMake project name, of letters, digits and
+`_`; `sha256` is required and 64 hex digits, as for `dependencies`; the url and every value may carry
+no CMake metacharacter, and a cache `type` is `BOOL`, `STRING`, `PATH` or `FILEPATH`. A name set in
+both `variables` and `cacheVariables` is refused, because which one the fetched project reads would
+then depend on its policies. `targets` names the targets the fetched project declares, which `links`,
+`publicLinks` and `interfaceLinks` may name, for the reason `findPackages` declares its own: they are
+known only once CMake has configured it. On the one-target shape the target links every one.
+`builds-against-a-fetched-project` fetches a local archive its `setup.sh` builds and digests, sets one
+variable of each kind, and runs the result.
 
 ## Tasks
 

@@ -1,0 +1,1 @@
+fetched[1] needs a "sha256": a generated file is one nobody reads, so an unverified download would be invisible

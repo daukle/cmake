@@ -224,6 +224,24 @@ local function render(spec)
     put("")
   end
 
+  --- @implNote every project is declared before any is made available, as FetchContent asks, so a fetched
+  --- project that fetches another by the same name takes this declaration rather than its own.
+  local function put_fetched()
+    local names = {}
+    for _, entry in ipairs(spec.fetched) do
+      for _, variable in ipairs(entry.cacheVariables) do
+        put(string.format('set(%s "%s" CACHE %s "" FORCE)', variable.name, variable.value, variable.type))
+      end
+      for _, variable in ipairs(entry.variables) do
+        put(string.format('set(%s "%s")', variable.name, variable.value))
+      end
+      put(string.format('FetchContent_Declare(%s URL "%s" URL_HASH "SHA256=%s")', entry.name, entry.url,
+                        entry.sha256))
+      names[#names + 1] = entry.name
+    end
+    put(string.format("FetchContent_MakeAvailable(%s)", table.concat(names, " ")))
+  end
+
   local function put_include_groups(target_name, system, groups)
     for group_index, group in ipairs(groups) do
       if group_index == 1 then
@@ -360,7 +378,7 @@ local function render(spec)
     put("")
   end
 
-  if #spec.dependencies > 0 then
+  if #spec.dependencies > 0 or #spec.fetched > 0 then
     put("include(FetchContent)")
     for index = 1, #spec.dependencies do
       local entry = spec.dependencies[index]
@@ -368,6 +386,7 @@ local function render(spec)
                         entry.package, entry.url, entry.sha256))
       put(string.format("FetchContent_MakeAvailable(%s)", entry.package))
     end
+    if #spec.fetched > 0 then put_fetched() end
     put("")
   end
 
