@@ -454,6 +454,7 @@ local function add_directory_call(settings, call, place)
       local include, why = include_of(path, call, place)
       if include == nil then return why end
       if include then settings.includes[#settings.includes + 1] = include end
+      if type(include) == "table" then settings.include_wheres[include.build] = call.where end
     end
     return nil
   end
@@ -495,7 +496,8 @@ end
 --- with MSVC, `add_compile_options(/W3)`, `add_definitions(/GR- -DX=1)`, `add_compile_options(/Zc:wchar_t)` compile
 --- with `-MD /GR-`, then `/W3`, then `/Zc:wchar_t`.
 local function directory_settings_of(fetch, made_available, place)
-  local settings = { includes = {}, defineFlags = {}, compileOptions = {}, defines = {}, linkOptions = {} }
+  local settings = { includes = {}, defineFlags = {}, compileOptions = {}, defines = {}, linkOptions = {},
+                     include_wheres = {} }
   local ordering = includes_first_set(fetch, made_available)
   if ordering ~= nil then
     return nil, string.format("inherits CMAKE_INCLUDE_DIRECTORIES_BEFORE from %s, which daukle/cmake does not carry",
@@ -510,11 +512,13 @@ local function directory_settings_of(fetch, made_available, place)
   local options = settings.defineFlags
   for _, option in ipairs(settings.compileOptions) do options[#options + 1] = option end
   settings.compileOptions, settings.defineFlags = options, {}
+  local include_wheres = settings.include_wheres
+  settings.include_wheres = nil
   local directory = {}
   for key, list in pairs(settings) do
     if #list > 0 then directory[key] = list end
   end
-  return next(directory) ~= nil and directory or nil
+  return next(directory) ~= nil and directory or nil, nil, nil, include_wheres
 end
 
 --- Why the project's declaration is not the one FetchContent used, or nil.
@@ -565,13 +569,14 @@ local function carried_of(fetch, key, made_available, place)
   if touched ~= nil then return { where = touched_where, why = touched } end
   local variables, refused = manifest_variables(variables_before(fetch, made_available, reads))
   if variables == nil then return { where = declared.where, why = refused } end
-  local directory, directory_why, directory_where = directory_settings_of(fetch, made_available, place)
+  local directory, directory_why, directory_where, include_wheres = directory_settings_of(fetch, made_available, place)
   if directory_why ~= nil then return { where = directory_where, why = directory_why } end
   local digest, failed = source.sha256, nil
   if digest == nil then digest, failed = pinned_digest(source, key, place) end
   if digest == nil then return { where = declared.where, why = failed } end
   return { entry = { name = declared.name, url = source.url, sha256 = digest, variables = variables.variables,
-                     cacheVariables = variables.cacheVariables, directory = directory }, reads = reads }
+                     cacheVariables = variables.cacheVariables, directory = directory }, reads = reads,
+           include_wheres = include_wheres }
 end
 
 local function value_in(entry, name)
@@ -640,9 +645,11 @@ end
 --- @param place `{ cmake, derived, read_dir, build, run_root, project, implicit_includes }`, for a digest the
 --- declaration does not give, the project root a local url may not lie in, and the set of the compilers' own
 --- include directories, which an inherited include drops as CMake does
---- @return `{ carried = { [name] = entry }, order = names, refused = { [name] = { where, why } }, blockers }`
+--- @return `{ carried = { [name] = entry }, order = names, refused = { [name] = { where, why } }, blockers,
+--- include_wheres = { [name] = { [build directory] = where } } }`, the last naming the call each carried build
+--- include of an entry's `directory` came from
 local function of(fetch, place)
-  local out = { carried = {}, order = {}, refused = {}, blockers = {} }
+  local out = { carried = {}, order = {}, refused = {}, blockers = {}, include_wheres = {} }
   local ordered = {}
   for _, made_available in ipairs(fetch.made_available) do
     for _, name in ipairs(made_available.names) do
@@ -651,6 +658,7 @@ local function of(fetch, place)
         local result = carried_of(fetch, key, made_available, place)
         if result.entry ~= nil then
           out.carried[key] = result.entry
+          out.include_wheres[key] = result.include_wheres
           out.order[#out.order + 1] = key
           ordered[#ordered + 1] = { key = key, entry = result.entry, reads = result.reads,
                                     where = made_available.where }

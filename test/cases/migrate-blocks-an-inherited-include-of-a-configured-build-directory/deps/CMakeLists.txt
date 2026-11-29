@@ -1,0 +1,6 @@
+add_definitions(-DDEP_ANSWER=42)
+configure_file(gen.h.in "${CMAKE_BINARY_DIR}/gen/gen.h")
+include_directories(../src "${CMAKE_BINARY_DIR}/gen")
+include(FetchContent)
+FetchContent_Declare(dep URL "${archive}" URL_HASH SHA256=${digest} DOWNLOAD_EXTRACT_TIMESTAMP ON)
+FetchContent_MakeAvailable(dep)

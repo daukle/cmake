@@ -92,16 +92,17 @@ local function source_blockers(target, where, reply, root, writes, out)
 end
 
 --- What blocks an include directory in the read's build, or nil when the translation carries it.
-local function build_include_blocker(target, where, include, directory, writes)
+--- @param named_where where every reason is reported, else nil to report the call that wrote the file
+local function build_include_blocker(target, where, what, directory, writes, named_where)
   local state = trace.directory_state(writes, directory)
   if state.carried ~= nil then return nil end
-  local what = string.format('includes "%s"', include.path)
   if state.configured ~= nil then
-    return blocker(target.name, state.configured.where, configured_why(what, state.configured), LOGIC_ROW)
+    return blocker(target.name, named_where or state.configured.where, configured_why(what, state.configured),
+                   LOGIC_ROW)
   end
   if state.blocked ~= nil then
-    return blocker(target.name, state.blocked.where, string.format('%s, and "%s" %s', what, state.blocked.path,
-                   state.blocked.why), LOGIC_ROW)
+    return blocker(target.name, named_where or state.blocked.where, string.format('%s, and "%s" %s', what,
+                   state.blocked.path, state.blocked.why), LOGIC_ROW)
   end
   if state.unknown ~= nil then
     return blocker(target.name, where, string.format('%s, a directory of the build holding "%s", which the'
@@ -118,7 +119,8 @@ local function include_blockers(target, where, reply, root, writes, out)
       local relative = plan.project_relative(include.path, reply.source_root, root)
       if directory ~= nil then
         if not is_a_carried_fetch_directory(directory, writes) then
-          out[#out + 1] = build_include_blocker(target, where, include, directory, writes)
+          out[#out + 1] = build_include_blocker(target, where, string.format('includes "%s"', include.path),
+                                                directory, writes)
         end
       elseif relative == nil or is_build_output(relative) then
         out[#out + 1] = blocker(target.name, where, string.format('includes "%s", outside the project',
@@ -307,12 +309,15 @@ local function target_blockers(target, reply, root, translated_entry, writes, ru
 end
 
 --- What blocks a build directory a fetched entry's `directory` includes, as a target's include of it would block.
-local function directory_include_blockers(entries, writes, out)
-  for _, entry in ipairs(entries or {}) do
+local function directory_include_blockers(fetched, writes, out)
+  for _, key in ipairs(fetched.order) do
+    local entry = fetched.carried[key]
     for _, include in ipairs(entry.directory ~= nil and entry.directory.includes or {}) do
       if type(include) == "table" and not is_a_carried_fetch_directory(include.build, writes) then
-        out[#out + 1] = build_include_blocker({ name = entry.name }, "CMakeLists.txt", { path = include.build },
-                                              include.build, writes)
+        local where = fetched.include_wheres[key][include.build]
+        out[#out + 1] = build_include_blocker({ name = entry.name }, where,
+                                              string.format('inherits the include of the build directory "%s" from %s',
+                                                            include.build, where), include.build, writes, where)
       end
     end
   end
@@ -335,7 +340,7 @@ local function of(reply, root, translated, writes, run_targets, fetched)
   for _, name in ipairs(names) do
     target_blockers(reply.targets[name], reply, root, entries[name], writes, run_targets, fetched, out)
   end
-  directory_include_blockers(translated.config.fetched, writes, out)
+  directory_include_blockers(fetched, writes, out)
   return out
 end
 
