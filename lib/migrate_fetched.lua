@@ -361,7 +361,9 @@ end
 --- The directory commands whose effect a fetched entry's `directory` cannot hold.
 local REFUSED_DIRECTORY_COMMANDS = { remove_definitions = true, link_libraries = true, link_directories = true }
 
-local INCLUDE_KEYWORDS = { BEFORE = true, AFTER = true, SYSTEM = true }
+--- @implNote only a first word orders the call's includes, while `SYSTEM` anywhere makes every include after it a
+--- system one.
+local ORDER_KEYWORDS = { BEFORE = true, AFTER = true }
 
 --- The setting each word of a directory command lands in, by command.
 local SETTING_OF_COMMAND = {
@@ -434,8 +436,12 @@ local function add_directory_call(settings, call, place)
   end
   local words = words_of(call.args)
   if call.command == "include_directories" then
-    if INCLUDE_KEYWORDS[words[1] or ""] then
-      return string.format("inherits include_directories(%s) from %s, which daukle/cmake does not carry", words[1],
+    local keyword = ORDER_KEYWORDS[words[1] or ""] and words[1] or nil
+    for _, word in ipairs(words) do
+      if word == "SYSTEM" then keyword = keyword or word end
+    end
+    if keyword ~= nil then
+      return string.format("inherits include_directories(%s) from %s, which daukle/cmake does not carry", keyword,
                            call.where)
     end
     for _, path in ipairs(words) do
