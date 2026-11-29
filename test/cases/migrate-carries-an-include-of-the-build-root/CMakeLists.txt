@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(rooted VERSION 1.2.3 LANGUAGES C)
+configure_file(rooted.pc.in ${CMAKE_BINARY_DIR}/rooted.pc @ONLY)
+configure_file(rooted-config.cmake.in ${CMAKE_BINARY_DIR}/cmake/rooted/rooted-config.cmake @ONLY)
+file(WRITE ${CMAKE_BINARY_DIR}/rooted.h "#define ROOTED \"rooted\"\n")
+enable_testing()
+add_subdirectory(src)

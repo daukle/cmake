@@ -323,15 +323,31 @@ end
 
 local TRACE = BUILD_DIR .. "/" .. trace.FILE
 
+--- @implNote traced only when the manifest declares a run target, whose command the file API does not name,
+--- or a fetched project, whose written files only the trace names; every other plan reads nothing from a trace.
+local function needs_a_trace(spec)
+  return #spec.runTargets > 0 or #spec.fetched > 0
+end
+
+local function scanned_trace(reply, root, derived)
+  return trace.scan(daukle.read(derived .. "/" .. TRACE),
+                    { project = root, build = reply.build_root, read_dir = derived .. "/" .. BUILD_DIR,
+                      read_source = function(relative) return daukle.read(relative) end })
+end
+
 --- The plan's run target lines, read from the configure's trace as the migration's read reads the old build's.
---- @implNote traced only when the manifest declares a run target: the file API names a `UTILITY` target but
---- not its command, and every other plan reads nothing from a trace.
-local function run_target_lines(spec, reply, root, derived)
+local function run_target_lines(spec, scanned, reply, root)
   if #spec.runTargets == 0 then return {} end
-  local scanned = trace.scan(daukle.read(derived .. "/" .. TRACE),
-                             { project = root, build = reply.build_root, read_dir = derived .. "/" .. BUILD_DIR,
-                               read_source = function(relative) return daukle.read(relative) end })
   return migrate_run_targets.plan_lines(migrate_run_targets.of(scanned.custom_targets, reply, root).carried)
+end
+
+--- The plan's line for each file a fetched project wrote, as the migration's read writes the old build's.
+local function fetched_lines(spec, scanned, reply, root, derived)
+  if #spec.fetched == 0 then return {} end
+  local names = {}
+  for _, entry in ipairs(spec.fetched) do names[string.lower(entry.name)] = true end
+  local function read_built(path) return plan.read_if_present(derived .. "/" .. BUILD_DIR .. "/" .. path) end
+  return trace.fetched_written_lines(scanned.fetch, names, read_built, reply.build_root, root)
 end
 
 --[[ Describes the build as CMake evaluated it, in the canonical text a migration's proof compares
@@ -343,7 +359,7 @@ daukle.task{
   run = function(context)
     local spec = manifest.read(context)
     file_api.write_query(BUILD_DIR)
-    configure(context, spec, #spec.runTargets > 0
+    configure(context, spec, needs_a_trace(spec)
               and { "--trace-expand", "--trace-format=json-v1", "--trace-redirect=" .. TRACE } or nil)
     local derived = "build/daukle/" .. (context.instance or context.toolchain.name)
     local reply = file_api.read_reply(derived .. "/" .. BUILD_DIR, spec.buildType)
@@ -356,7 +372,12 @@ daukle.task{
       local text = daukle.read(derived .. "/" .. BUILD_DIR .. "/" .. file.path)
       written[#written + 1] = trace.plan_line(file.path, trace.parts_of(text, reply.build_root, root))
     end
+    local scanned = needs_a_trace(spec) and scanned_trace(reply, root, derived) or nil
+    for _, line in ipairs(scanned ~= nil and fetched_lines(spec, scanned, reply, root, derived) or {}) do
+      written[#written + 1] = line
+    end
     daukle.write{ path = plan.FILE, text = plan.text(reply, root, migrate_read.plan_lines(tests), written,
-                                                     run_target_lines(spec, reply, root, derived)) }
+                                                     scanned ~= nil and run_target_lines(spec, scanned, reply, root)
+                                                     or {}) }
   end,
 }

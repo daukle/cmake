@@ -1,0 +1,10 @@
+name = "dep"
+targets = ["dep"]
+
+DEP_ANSWER = "42"
+
+!UNRELATED_SETTING
+
+includes = [{ build = "_deps/dep-src" }, "extra/include"]
+
+!DEP_SHADE

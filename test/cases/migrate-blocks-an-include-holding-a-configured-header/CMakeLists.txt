@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(configured VERSION 1.2.3 LANGUAGES C)
+configure_file(configured.pc.in ${CMAKE_BINARY_DIR}/configured.pc @ONLY)
+configure_file(version.h.in ${CMAKE_BINARY_DIR}/version.h @ONLY)
+add_executable(app main.c)
+target_include_directories(app PRIVATE ${CMAKE_BINARY_DIR})
