@@ -117,9 +117,6 @@ local function group_lines(group, roots)
   return lines
 end
 
---- @implNote a link to an object library adds its objects, which the source lines already name,
---- and its usage requirements, which the group lines already compare; `$<TARGET_OBJECTS>` adds
---- the same objects with no link, so leaving the link out lets the two spellings compare equal.
 local function link_key(link)
   return link.id ~= nil and ("id " .. link.id) or ("fragment " .. tostring(link.fragment))
 end
@@ -146,6 +143,9 @@ local function flattened_links(reply, target)
   return flatten_into(reply, target.linkLibraries, {}, {})
 end
 
+--- @implNote a link to an object library adds its objects, which the source lines already name,
+--- and its usage requirements, which the group lines already compare; `$<TARGET_OBJECTS>` adds
+--- the same objects with no link, so leaving the link out lets the two spellings compare equal.
 local function link_lines(reply, target)
   local lines = {}
   for _, link in ipairs(flattened_links(reply, target)) do
