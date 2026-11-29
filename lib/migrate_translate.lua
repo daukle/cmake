@@ -1,6 +1,7 @@
 local plan = daukle.require("lib/plan")
 local values = daukle.require("lib/values")
 local trace = daukle.require("lib/trace")
+local migrate_fetched = daukle.require("lib/migrate_fetched")
 
 local KINDS = {
   EXECUTABLE = { kind = "executable" },
@@ -49,7 +50,7 @@ local MANIFEST_LANGUAGES = { C = "c", CXX = "c++" }
 local function language_of(reply)
   local used = {}
   for _, target in pairs(reply.targets) do
-    for _, group in ipairs(target.compileGroups or {}) do
+    for _, group in ipairs(plan.fetched_name_of(target, reply) == nil and target.compileGroups or {}) do
       if group.language ~= nil then used[group.language] = true end
     end
   end
@@ -143,11 +144,19 @@ local function carried_build_directory(path, reply, writes, carried)
   return { build = directory }
 end
 
+--- @implNote a fetched project's own directories reach a target through its link to that project, which the
+--- generated build links again, so naming them as well would only spell FetchContent's layout into the manifest.
+local function is_a_carried_fetch_directory(path, reply, writes)
+  local directory = plan.build_relative(path, reply.source_root, reply.build_root)
+  local name = directory ~= nil and plan.fetched_place_of(directory) or nil
+  return name ~= nil and (writes.carried_fetches or {})[name] == true
+end
+
 --- The group's include directories, plain or `SYSTEM` as `system` asks.
 local function include_paths(group, reply, root, system, writes, carried)
   local paths = {}
   for _, include in ipairs(group.includes or {}) do
-    if (include.isSystem == true) == system then
+    if (include.isSystem == true) == system and not is_a_carried_fetch_directory(include.path, reply, writes) then
       local relative = carried_build_directory(include.path, reply, writes, carried)
                        or plan.project_relative(include.path, reply.source_root, root)
       if relative ~= nil then paths[#paths + 1] = relative end
@@ -221,15 +230,22 @@ local function object_libraries_compiled_by(target, reply)
   return libraries
 end
 
---- A target's links split by where each name comes from, imported names recorded per namespace.
-local function links_of(target, reply, imported)
+--- A target's links split by where each name comes from, imported names recorded per namespace and a fetched
+--- project's targets per fetch, by their real names, which the file API gives for an alias such as `absl::base`.
+local function links_of(target, reply, imported, fetched_links)
   local links, system = {}, {}
   for _, link in ipairs(plan.flattened_links(reply, target)) do
     if link.id ~= nil then
       local name = plan.name_of_id(link.id)
       local abstract = reply.abstract[name]
+      local linked = reply.targets[name] or abstract
+      local fetch = linked ~= nil and plan.fetched_name_of(linked, reply) or nil
       links[#links + 1] = name
       if abstract ~= nil and abstract.imported then imported[name] = true end
+      if fetch ~= nil then
+        fetched_links[fetch] = fetched_links[fetch] or {}
+        fetched_links[fetch][name] = true
+      end
     elseif link.fragment ~= nil then
       system[#system + 1] = link.fragment
     end
@@ -260,11 +276,13 @@ end
 --- extensions switch are written per language
 --- @param writes what the read's configure wrote, from `migrate_read.read`
 --- @param carried the written files the entry's includes need, filled in
-local function target_entry(target, reply, root, configuration, imported, of_both_languages, writes, carried)
+--- @param fetched_links the targets of each fetched project the entry links, filled in
+local function target_entry(target, reply, root, configuration, imported, of_both_languages, writes, carried,
+                            fetched_links)
   local shape = KINDS[target.type]
   local groups = target.compileGroups or {}
   local group = groups[1] or {}
-  local links, system = links_of(target, reply, imported)
+  local links, system = links_of(target, reply, imported, fetched_links)
   local function options_of(each) return nonempty(compile_options_of(each, target, reply, configuration)) end
   local entry = {
     name = target.name,
@@ -332,19 +350,23 @@ end
 --- The `[toolchains.cmake]` block, project and version a configured build translates into.
 --- @param root_text the root `CMakeLists.txt`'s text, for its own floor
 --- @param writes what the read's configure wrote, from `migrate_read.read`
+--- @param fetched what `migrate_fetched.of` carried and refused
 --- @return { config, project, version, dropped }
-local function translate(reply, root, configuration, root_text, cmake_version, writes)
+local function translate(reply, root, configuration, root_text, cmake_version, writes, fetched)
   local names = {}
   for name, target in pairs(reply.targets) do
-    if plan.is_listed(target) and KINDS[target.type] ~= nil then names[#names + 1] = name end
+    if plan.is_listed(target) and KINDS[target.type] ~= nil and plan.fetched_name_of(target, reply) == nil then
+      names[#names + 1] = name
+    end
   end
   table.sort(names)
-  local imported, targets, carried = {}, {}, {}
+  local imported, targets, carried, fetched_links = {}, {}, {}, {}
   local language = language_of(reply)
   for _, name in ipairs(names) do
     targets[#targets + 1] = target_entry(reply.targets[name], reply, root, configuration, imported,
-                                         type(language) == "table", writes, carried)
+                                         type(language) == "table", writes, carried, fetched_links)
   end
+  local fetched_entries = migrate_fetched.manifest_entries(fetched.carried, fetched_links)
   local config = { version = cmake_version, language = language,
                    minimumRequired = minimum_required_of(root_text), targets = targets }
   local written = written_files_of(carried, writes)
@@ -354,6 +376,7 @@ local function translate(reply, root, configuration, root_text, cmake_version, w
   end
   local packages = find_packages_of(imported)
   if #packages > 0 then config.findPackages = packages end
+  if #fetched_entries > 0 then config.fetched = fetched_entries end
   local dropped = {}
   return { config = config, project = project_name_of(reply.cache), version = version_of(reply.cache, dropped),
            dropped = dropped }

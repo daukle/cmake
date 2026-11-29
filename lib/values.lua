@@ -19,6 +19,16 @@ local function escapes_cmake(value)
       or string.find(value, "\r", 1, true) ~= nil
 end
 
+--- Whether a value cannot stand inside one quoted CMake argument as written.
+--- @implNote narrower than escapes_cmake, for a variable's value: inside quotes ";" is a list separator and
+--- ")" plain text, and a generator expression such as protobuf's `MultiThreaded$<$<CONFIG:Debug>:Debug>` starts
+--- no variable reference, so only a quote, a backslash, a newline and `${`, `$ENV{` or `$CACHE{` are refused.
+local function escapes_a_quoted_argument(value)
+  return string.find(value, '"', 1, true) ~= nil or string.find(value, "\\", 1, true) ~= nil
+      or string.find(value, "\n", 1, true) ~= nil or string.find(value, "\r", 1, true) ~= nil
+      or string.find(value, "%$%u*{") ~= nil
+end
+
 local function reject_escapes(value, key)
   if escapes_cmake(value) then
     error(string.format('"%s" may not carry a CMake metacharacter, and "%s" does:'
@@ -238,6 +248,7 @@ end
 return {
   carries_a_language_wide_flag = carries_a_language_wide_flag,
   escapes_cmake = escapes_cmake,
+  escapes_a_quoted_argument = escapes_a_quoted_argument,
   string_list = string_list,
   cmake_text_list = cmake_text_list,
   path_list = path_list,

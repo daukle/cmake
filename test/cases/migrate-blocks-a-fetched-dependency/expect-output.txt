@@ -1,1 +1,1 @@
-was produced by FetchContent, whose url and digest the model does not carry
+was produced by FetchContent, and the fetch of dep could not be downloaded from

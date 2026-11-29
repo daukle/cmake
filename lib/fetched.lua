@@ -58,8 +58,9 @@ local function checked_value(value, at)
   if type(value) ~= "string" then
     error(string.format('%s must be a string, not a %s', at, type(value)), 0)
   end
-  if values.escapes_cmake(value) then
-    error(string.format('%s may not carry a CMake metacharacter, and "%s" does', at, value), 0)
+  if values.escapes_a_quoted_argument(value) then
+    error(string.format('%s may not carry a quote, a backslash, a newline or a variable reference, and "%s"'
+                        .. ' does: it lands in one quoted argument', at, value), 0)
   end
   return value
 end

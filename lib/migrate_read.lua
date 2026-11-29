@@ -3,6 +3,7 @@ local plan = daukle.require("lib/plan")
 local migrate_tests = daukle.require("lib/migrate_tests")
 local trace = daukle.require("lib/trace")
 local migrate_run_targets = daukle.require("lib/migrate_run_targets")
+local migrate_fetched = daukle.require("lib/migrate_fetched")
 
 local READ_DIR = "migrate-read"
 local CMAKE_VERSION = "4.4"
@@ -105,8 +106,8 @@ end
 
 --- Configures the project's own CMake files once, with a file API query and a trace of what they wrote.
 --- @param provision function(context, version, program) -> tool handle of `cmake` or `ctest`
---- @return { reply, root, tests, test_blockers, writes, run_targets }, or { configure_error } when the configure
---- failed; `run_targets` is what `migrate_run_targets.of` returned
+--- @return { reply, root, tests, test_blockers, writes, fetched, run_targets }, or { configure_error } when the configure
+--- failed; `run_targets` is what `migrate_run_targets.of` returned and `fetched` what `migrate_fetched.of` did
 local function read(context, provision)
   local cmake = provision(context, CMAKE_VERSION, "cmake")
   local read_dir = read_dir_from_project(context)
@@ -124,9 +125,11 @@ local function read(context, provision)
   local reply = file_api.read_reply(read_dir_in_project, BUILD_TYPE)
   local root = instance_root_of(reply)
   local writes = writes_of(context, reply, root, read_dir_in_project)
+  local fetched = migrate_fetched.of(writes.fetch, { cmake = cmake, derived = derived_of(context) })
+  writes.carried_fetches = migrate_fetched.carried_names(fetched)
   local listed = tests_of(cmake, provision(context, CMAKE_VERSION, "ctest"), READ_DIR, BUILD_TYPE)
   local tests, test_blockers = migrate_tests.of(listed, reply, root)
-  return { reply = reply, root = root, tests = tests, test_blockers = test_blockers, writes = writes,
+  return { reply = reply, root = root, tests = tests, test_blockers = test_blockers, writes = writes, fetched = fetched,
            run_targets = migrate_run_targets.of(writes.custom_targets, reply, root), read_dir = read_dir_in_project }
 end
 

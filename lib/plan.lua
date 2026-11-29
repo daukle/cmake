@@ -35,11 +35,32 @@ local function below(path, project_root)
   return nil
 end
 
+--- The FetchContent name a path relative to the build lies below, lowercased as FetchContent names its
+--- directories, whether it is the populated source (`src`) or the binary directory (`build`), and the path
+--- below that directory, else nil.
+local function fetched_place_of(relative_to_build)
+  local name, place, rest = string.match(relative_to_build, "^_deps/([^/]+)%-(%a+)/?(.*)$")
+  if name == nil or (place ~= "src" and place ~= "build") then return nil end
+  return name, place, rest
+end
+
+local FETCHED_PREFIXES = { src = "fetched:", build = "fetched-build:" }
+
+--- A path below a fetched project's directory as `fetched:<name>/...` or `fetched-build:<name>/...`, else nil.
+local function fetched_spelling(relative_to_build)
+  local name, place, rest = fetched_place_of(relative_to_build)
+  if name == nil then return nil end
+  return FETCHED_PREFIXES[place] .. name .. (rest ~= "" and ("/" .. rest) or "")
+end
+
 --- @implNote the build directory is checked first, because each side's lies inside its project and
---- has its own name there.
+--- has its own name there; a fetched project's directories are spelled by its name, so its targets
+--- compare between two builds whatever their directories are called.
 local function path_line(kind, path, roots)
   local full = absolute(path, roots.base)
   local in_build = below(full, roots.build)
+  local fetched = in_build ~= nil and fetched_spelling(in_build) or nil
+  if fetched ~= nil then return "  " .. kind .. " " .. fetched end
   if in_build ~= nil then return "  " .. kind .. "-build " .. in_build end
   local relative = below(full, roots.project)
   if relative == nil then return "  " .. kind .. "-outside " .. full end
@@ -51,9 +72,22 @@ local function name_of_id(id)
   return (string.gsub(id, "::@[%x]+$", ""))
 end
 
+--- The FetchContent name of the fetched project that declared a target, else nil.
+local function fetched_name_of(target, reply)
+  local source = target.paths ~= nil and target.paths.source or nil
+  if source == nil then return nil end
+  local in_build = below(absolute(source, reply.source_root), normalised(reply.build_root))
+  if in_build == nil then return nil end
+  local name, place = fetched_place_of(in_build)
+  if place ~= "src" then return nil end
+  return name
+end
+
+--- @implNote a fetched project's interface library is linked by name rather than flattened, because the
+--- generated build links the fetched project's targets as they are.
 local function is_project_interface(reply, name)
   local abstract = reply.abstract[name]
-  return abstract ~= nil and not abstract.imported
+  return abstract ~= nil and not abstract.imported and fetched_name_of(abstract, reply) == nil
 end
 
 local function is_object_library(reply, name)
@@ -267,7 +301,7 @@ end
 
 return { FILE = FILE, text = text, is_absolute = is_absolute, normalised = normalised,
          project_relative = project_relative,
-         build_relative = build_relative,
+         build_relative = build_relative, fetched_place_of = fetched_place_of, fetched_name_of = fetched_name_of,
          name_of_id = name_of_id, is_project_interface = is_project_interface, is_listed = is_listed,
          dependency_names = dependency_names, flattened_links = flattened_links,
          is_dashboard_target = is_dashboard_target, object_library_of = object_library_of }

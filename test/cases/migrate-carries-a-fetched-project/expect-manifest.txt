@@ -1,0 +1,6 @@
+name = "dep"
+targets = ["dep"]
+
+DEP_ANSWER = "42"
+
+!UNRELATED_SETTING
