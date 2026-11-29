@@ -67,12 +67,29 @@ local function render(spec)
     put("endblock()")
   end
 
+  --- @implNote one `file(GLOB)` sorts everything it matches, and a target of both languages lists
+  --- its compile groups in the order its first source of each language comes, so each glob is
+  --- matched in turn to keep the order the manifest gives.
+  local function put_ordered_source_globs(target, variable)
+    put(string.format("set(%s)", variable))
+    for index = 1, #target.sources do
+      local part = string.format("%s_GLOB_%d", variable, index)
+      put(string.format("file(GLOB %s CONFIGURE_DEPENDS %s)", part, source_path(target.sources[index])))
+      put(string.format("list(APPEND %s ${%s})", variable, part))
+    end
+    put(string.format("list(REMOVE_DUPLICATES %s)", variable))
+  end
+
   --- @implNote CONFIGURE_DEPENDS re-globs at build time. Without it a new
   --- source file is invisible until someone reconfigures, which this project
   --- has on record as a trap rather than a preference.
   --- @implNote the variable is per target, because two targets globbing into
   --- one DAUKLE_SOURCES would each compile the other's files.
   local function put_source_glob(target, variable)
+    if #spec.languages > 1 and #target.sources > 1 then
+      put_ordered_source_globs(target, variable)
+      return
+    end
     put("file(GLOB " .. variable .. " CONFIGURE_DEPENDS")
     for index = 1, #target.sources do
       put("     " .. source_path(target.sources[index]))
@@ -149,6 +166,18 @@ local function render(spec)
     put(string.format("%s(%s %s)", command, target_name, table.concat(words, " ")))
   end
 
+  local function put_language_compile_options(target)
+    if target.languageCompileOptions == nil then return end
+    local words = {}
+    for _, language in ipairs(spec.languages) do
+      for _, option in ipairs(target.languageCompileOptions[language.language] or {}) do
+        words[#words + 1] = string.format('"$<$<COMPILE_LANGUAGE:%s>:%s>"', language.cmake, option)
+      end
+    end
+    if #words == 0 then return end
+    put(string.format("target_compile_options(%s PRIVATE %s)", target.name, table.concat(words, " ")))
+  end
+
   local function put_declaration(target, variable)
     if target.libraryKeyword == "INTERFACE" then
       put(string.format("add_library(%s INTERFACE)", target.name))
@@ -197,6 +226,7 @@ local function render(spec)
     put_quoted_groups("target_compile_options", target.name,
                       visibility_groups(target.compileOptions, target.publicCompileOptions,
                                         target.interfaceCompileOptions))
+    put_language_compile_options(target)
     put_quoted_groups("target_link_options", target.name,
                       visibility_groups(target.linkOptions, target.publicLinkOptions,
                                         target.interfaceLinkOptions))
@@ -205,14 +235,20 @@ local function render(spec)
                       visibility_groups(target.features, target.publicFeatures,
                                         target.interfaceFeatures))
 
-    if target.standard ~= nil then
-      put(string.format('set_target_properties(%s PROPERTIES %s "%s" %s_REQUIRED ON)',
-                        target.name, spec.standard_property, target.standard,
-                        spec.standard_property))
+    for _, language in ipairs(spec.languages) do
+      local standard = (target.standard or {})[language.language]
+      if standard ~= nil then
+        put(string.format('set_target_properties(%s PROPERTIES %s "%s" %s_REQUIRED ON)',
+                          target.name, language.standard_property, standard,
+                          language.standard_property))
+      end
     end
-    if target.extensions ~= nil then
-      put(string.format("set_target_properties(%s PROPERTIES %s %s)", target.name,
-                        spec.extensions_property, target.extensions and "ON" or "OFF"))
+    for _, language in ipairs(spec.languages) do
+      local extensions = (target.extensions or {})[language.language]
+      if extensions ~= nil then
+        put(string.format("set_target_properties(%s PROPERTIES %s %s)", target.name,
+                          language.extensions_property, extensions and "ON" or "OFF"))
+      end
     end
     if target.outputName ~= nil then
       put(string.format('set_target_properties(%s PROPERTIES OUTPUT_NAME "%s")', target.name,
@@ -223,7 +259,7 @@ local function render(spec)
   put(string.format("cmake_minimum_required(VERSION %s)", spec.minimum_required))
   local version = spec.project_version ~= nil and (" VERSION " .. spec.project_version) or ""
   put(string.format("project(%s%s LANGUAGES %s)", spec.project_name, version, spec.cmake_language))
-  put(compiler_report(spec.cmake_language))
+  for _, language in ipairs(spec.languages) do put(compiler_report(language.cmake)) end
   put("")
 
   if spec.dashboard then
