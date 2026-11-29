@@ -59,16 +59,22 @@ local function language_of(reply)
   return "c"
 end
 
---- @implNote CMake puts the platform's `lib` in front of whatever `outputName` says, so a name
---- carried with it, as one a `DEBUG_POSTFIX` changed is, would come out as `liblib...`.
+--- @implNote CMake puts the platform's `lib` in front of whatever `outputName` says, so a name carried with it, as
+--- one a `DEBUG_POSTFIX` or an `OUTPUT_NAME` changed is, would come out as `liblib...`. A library's file on a
+--- platform whose libraries end in `.a`, `.so` or `.dylib` always starts with that `lib`; one ending in `.lib` or
+--- `.dll` never gets it, so a `lib` there is the project's own.
+local function has_the_platform_prefix(target)
+  local name = target.nameOnDisk
+  if KINDS[target.type].kind ~= "library" or string.match(name, "^lib") == nil then return false end
+  return string.match(name, "%.a$") ~= nil or string.match(name, "%.so$") ~= nil or string.match(name, "%.dylib$") ~= nil
+end
+
 local function output_name_of(target)
   local base = target.nameOnDisk
   if base == nil then return nil end
+  local prefixed = has_the_platform_prefix(target)
   for _, extension in ipairs(OUTPUT_EXTENSIONS) do base = string.gsub(base, extension, "") end
-  local unprefixed = "lib" .. target.name
-  if KINDS[target.type].kind == "library" and string.sub(base, 1, #unprefixed) == unprefixed then
-    base = string.sub(base, 4)
-  end
+  if prefixed then base = string.sub(base, 4) end
   if base == target.name then return nil end
   return base
 end
