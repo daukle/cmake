@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(outer LANGUAGES C)
+add_library(outer STATIC outer.c)
+target_include_directories(outer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+include(FetchContent)
+FetchContent_Declare(inner URL "${INNER_ARCHIVE}")
+FetchContent_MakeAvailable(inner)
+target_link_libraries(outer PUBLIC inner)

@@ -56,7 +56,7 @@ local function run_with(provision)
     local reply, root = read.reply, read.root
     local translated = migrate_translate.translate(reply, root, migrate_read.BUILD_TYPE,
                                                    daukle.read(within(context.dir, ROOT_FILE)),
-                                                   migrate_read.CMAKE_VERSION, read.writes)
+                                                   migrate_read.CMAKE_VERSION, read.writes, read.fetched)
     migrate_read.write_plan(read, translated.config.writtenFiles)
     if #read.tests > 0 then translated.config.tests = migrate_tests.manifest_entries(read.tests) end
     if #read.run_targets.carried > 0 then
@@ -72,7 +72,8 @@ local function run_with(provision)
     return {
       manifest = manifest,
       foreign = {},
-      blockers = append(migrate_blockers.of(reply, root, translated, read.writes, read.run_targets),
+      blockers = append(append(migrate_blockers.of(reply, root, translated, read.writes, read.run_targets,
+                                                   read.fetched), read.fetched.blockers),
                         read.test_blockers),
       notes = notes,
       owned = migrate_owned.paths(context, reply, root),

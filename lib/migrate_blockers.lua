@@ -38,9 +38,27 @@ local function where_of(target, reply, root)
 end
 
 local function is_fetched(target, reply)
-  local source = target.paths ~= nil and target.paths.source or ""
-  local full = plan.normalised(reply.source_root .. "/" .. source)
-  return string.find(full, "/_deps/", 1, true) ~= nil
+  local source = target.paths ~= nil and target.paths.source or nil
+  local in_build = source ~= nil and plan.build_relative(source, reply.source_root, reply.build_root) or nil
+  return in_build ~= nil and string.sub(in_build, 1, 6) == "_deps/"
+end
+
+--- What blocks a target FetchContent produced, or nil when the migration carries the fetch that made it.
+local function fetched_target_blocker(target, where, reply, fetched)
+  local name = plan.fetched_name_of(target, reply)
+  if name ~= nil and fetched.carried[name] ~= nil then return nil end
+  local refused = name ~= nil and fetched.refused[name] or nil
+  if refused == nil then
+    return blocker(target.name, where, "was produced by a FetchContent the project's own files do not make"
+                   .. " available", DEPENDENCIES_ROW)
+  end
+  return blocker(target.name, refused.where, string.format("was produced by FetchContent, and the fetch of %s %s",
+                 name, refused.why), DEPENDENCIES_ROW)
+end
+
+local function is_a_carried_fetch_directory(directory, writes)
+  local name = plan.fetched_place_of(directory)
+  return name ~= nil and (writes.carried_fetches or {})[name] == true
 end
 
 --- What blocks compiling one source, or nil.
@@ -85,6 +103,10 @@ local function build_include_blocker(target, where, include, directory, writes)
     return blocker(target.name, state.blocked.where, string.format('%s, and "%s" %s', what, state.blocked.path,
                    state.blocked.why), LOGIC_ROW)
   end
+  if state.unknown ~= nil then
+    return blocker(target.name, where, string.format('%s, a directory of the build holding "%s", which the'
+                   .. ' migration does not carry', what, state.unknown), LOGIC_ROW)
+  end
   return blocker(target.name, where, what .. ", a directory of the build holding files the migration"
                  .. " does not carry", LOGIC_ROW)
 end
@@ -95,7 +117,9 @@ local function include_blockers(target, where, reply, root, writes, out)
       local directory = plan.build_relative(include.path, reply.source_root, reply.build_root)
       local relative = plan.project_relative(include.path, reply.source_root, root)
       if directory ~= nil then
-        out[#out + 1] = build_include_blocker(target, where, include, directory, writes)
+        if not is_a_carried_fetch_directory(directory, writes) then
+          out[#out + 1] = build_include_blocker(target, where, include, directory, writes)
+        end
       elseif relative == nil or is_build_output(relative) then
         out[#out + 1] = blocker(target.name, where, string.format('includes "%s", outside the project',
                                 relative or include.path), REQUIREMENTS_ROW)
@@ -256,7 +280,7 @@ local function utility_blocker(target, where, run_targets)
   return blocker(target.name, refused.where, UTILITY_WHY .. ", and it " .. refused.why, LOGIC_ROW)
 end
 
-local function target_blockers(target, reply, root, translated_entry, writes, run_targets, out)
+local function target_blockers(target, reply, root, translated_entry, writes, run_targets, fetched, out)
   local where = where_of(target, reply, root)
   if plan.is_dashboard_target(target) then return end
   if target.type == "UTILITY" then
@@ -265,8 +289,7 @@ local function target_blockers(target, reply, root, translated_entry, writes, ru
   end
   if not COMPILED[target.type] then return end
   if is_fetched(target, reply) then
-    out[#out + 1] = blocker(target.name, where, "was produced by FetchContent, whose url and digest the"
-                            .. " model does not carry", DEPENDENCIES_ROW)
+    out[#out + 1] = fetched_target_blocker(target, where, reply, fetched)
     return
   end
   source_blockers(target, where, reply, root, writes, out)
@@ -287,7 +310,8 @@ end
 --- @param translated what `migrate_translate.translate` returned
 --- @param writes what the read's configure wrote, from `migrate_read.read`
 --- @param run_targets what `migrate_run_targets.of` carried and refused
-local function of(reply, root, translated, writes, run_targets)
+--- @param fetched what `migrate_fetched.of` carried and refused
+local function of(reply, root, translated, writes, run_targets, fetched)
   local entries = {}
   for _, entry in ipairs(translated.config.targets or {}) do entries[entry.name] = entry end
   local names = {}
@@ -297,7 +321,7 @@ local function of(reply, root, translated, writes, run_targets)
   table.sort(names)
   local out = {}
   for _, name in ipairs(names) do
-    target_blockers(reply.targets[name], reply, root, entries[name], writes, run_targets, out)
+    target_blockers(reply.targets[name], reply, root, entries[name], writes, run_targets, fetched, out)
   end
   return out
 end

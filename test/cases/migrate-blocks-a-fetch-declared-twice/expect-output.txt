@@ -1,0 +1,1 @@
+is declared again at CMakeLists.txt:

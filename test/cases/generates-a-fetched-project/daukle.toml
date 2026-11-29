@@ -1,0 +1,33 @@
+schema = 1
+project = "example/app"
+version = "1.0.0"
+
+[modules]
+
+[plugins]
+cmake = "./plugins/cmake"
+
+[toolchains.cmake]
+version = "4.4"
+
+  [[toolchains.cmake.fetched]]
+  name    = "absl"
+  url     = "https://github.com/abseil/abseil-cpp/archive/20250512.1.tar.gz"
+  sha256  = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+  targets = ["absl::base", "absl::strings"]
+
+    [toolchains.cmake.fetched.variables]
+    ABSL_PROPAGATE_CXX_STD = "ON"
+    ABSL_BUILD_TESTING     = "OFF"
+
+    [toolchains.cmake.fetched.cacheVariables]
+    ABSL_ENABLE_INSTALL = { value = "ON", type = "BOOL" }
+
+  [[toolchains.cmake.fetched]]
+  name   = "tool"
+  url    = "https://example.test/tool.tar.gz"
+  sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+  [[toolchains.cmake.targets]]
+  name  = "app"
+  links = ["absl::strings"]

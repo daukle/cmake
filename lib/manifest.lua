@@ -3,6 +3,7 @@ local targets = daukle.require("lib/targets")
 local tests = daukle.require("lib/tests")
 local run_targets = daukle.require("lib/run_targets")
 local find_packages = daukle.require("lib/find_packages")
+local fetched = daukle.require("lib/fetched")
 
 local LANGUAGES = { c = "C", ["c++"] = "CXX" }
 local STANDARD_PROPERTY = { c = "C_STANDARD", ["c++"] = "CXX_STANDARD" }
@@ -265,6 +266,10 @@ local function read(context)
   for _, name in ipairs(find_packages.imported_targets_of(found)) do
     package_names[#package_names + 1] = name
   end
+  local fetched_projects = fetched.fetched_of(config)
+  for _, name in ipairs(fetched.target_names_of(fetched_projects)) do
+    package_names[#package_names + 1] = name
+  end
 
   local project_target = targets.target_of(context.project)
   local project_targets = targets.targets_of(config, languages, project_target, package_names)
@@ -332,6 +337,7 @@ local function read(context)
     testArgs = values.string_list(config.testArgs, "testArgs", "arguments", "argument"),
     dependencies = dependencies,
     findPackages = found,
+    fetched = fetched_projects,
     root = context.root,
   }
 end

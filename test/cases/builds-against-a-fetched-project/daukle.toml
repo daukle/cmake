@@ -1,0 +1,27 @@
+schema = 1
+project = "example/app"
+version = "1.0.0"
+
+[modules]
+
+[plugins]
+cmake = "./plugins/cmake"
+
+[toolchains.cmake]
+version = "4.4"
+
+  [[toolchains.cmake.fetched]]
+  name    = "dep-kit.v2"
+  url     = "@URL@"
+  sha256  = "@SHA256@"
+  targets = ["dep"]
+
+    [toolchains.cmake.fetched.variables]
+    DEP_ANSWER = "42"
+
+    [toolchains.cmake.fetched.cacheVariables]
+    DEP_LOUD = { value = "ON", type = "BOOL" }
+
+  [[toolchains.cmake.targets]]
+  name  = "app"
+  links = ["dep"]

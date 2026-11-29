@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.20)
+project(copied LANGUAGES C)
+file(COPY copied.h DESTINATION ${CMAKE_BINARY_DIR})
+add_executable(app main.c)
+target_include_directories(app PRIVATE ${CMAKE_BINARY_DIR})

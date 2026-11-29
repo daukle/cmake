@@ -1,0 +1,5 @@
+path = "rooted.h"
+
+build = "."
+
+build = "src"

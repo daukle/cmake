@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(b LANGUAGES C)
+add_library(b STATIC b.c)
+target_include_directories(b PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+if(SHARED_FLAG)
+  target_compile_definitions(b PRIVATE SHARED_FLAG)
+endif()

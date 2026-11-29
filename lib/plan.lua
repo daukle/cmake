@@ -35,11 +35,38 @@ local function below(path, project_root)
   return nil
 end
 
+--- The FetchContent name a path relative to the build lies below, lowercased as FetchContent names its
+--- directories, whether it is the populated source (`src`) or the binary directory (`build`), and the path
+--- below that directory, else nil.
+local function fetched_place_of(relative_to_build)
+  local directory = string.match(relative_to_build, "^_deps/([^/]+)")
+  if directory == nil then return nil end
+  local rest = string.sub(relative_to_build, #"_deps/" + #directory + 1)
+  if rest ~= "" and string.sub(rest, 1, 1) ~= "/" then return nil end
+  for _, place in ipairs({ "src", "build" }) do
+    local name = string.match(directory, "^(.+)%-" .. place .. "$")
+    if name ~= nil then return name, place, string.sub(rest, 2) end
+  end
+  return nil
+end
+
+local FETCHED_PREFIXES = { src = "fetched:", build = "fetched-build:" }
+
+--- A path below a fetched project's directory as `fetched:<name>/...` or `fetched-build:<name>/...`, else nil.
+local function fetched_spelling(relative_to_build)
+  local name, place, rest = fetched_place_of(relative_to_build)
+  if name == nil then return nil end
+  return FETCHED_PREFIXES[place] .. name .. (rest ~= "" and ("/" .. rest) or "")
+end
+
 --- @implNote the build directory is checked first, because each side's lies inside its project and
---- has its own name there.
+--- has its own name there; a fetched project's directories are spelled by its name, so its targets
+--- compare between two builds whatever their directories are called.
 local function path_line(kind, path, roots)
   local full = absolute(path, roots.base)
   local in_build = below(full, roots.build)
+  local fetched = in_build ~= nil and fetched_spelling(in_build) or nil
+  if fetched ~= nil then return "  " .. kind .. " " .. fetched end
   if in_build ~= nil then return "  " .. kind .. "-build " .. in_build end
   local relative = below(full, roots.project)
   if relative == nil then return "  " .. kind .. "-outside " .. full end
@@ -51,9 +78,21 @@ local function name_of_id(id)
   return (string.gsub(id, "::@[%x]+$", ""))
 end
 
+local function fetched_name_of(target, reply)
+  local source = target.paths ~= nil and target.paths.source or nil
+  if source == nil then return nil end
+  local in_build = below(absolute(source, reply.source_root), normalised(reply.build_root))
+  if in_build == nil then return nil end
+  local name, place = fetched_place_of(in_build)
+  if place ~= "src" then return nil end
+  return name
+end
+
+--- @implNote a fetched project's interface library is linked by name rather than flattened, because the
+--- generated build links the fetched project's targets as they are.
 local function is_project_interface(reply, name)
   local abstract = reply.abstract[name]
-  return abstract ~= nil and not abstract.imported
+  return abstract ~= nil and not abstract.imported and fetched_name_of(abstract, reply) == nil
 end
 
 local function is_object_library(reply, name)
@@ -255,6 +294,16 @@ local function text(reply, project_root, test_lines, written_lines, run_lines)
   return table.concat(blocks, "\n\n") .. "\n"
 end
 
+--- A file's text, or nil when no file is at the path.
+--- @implNote `daukle.read` raises on a missing file and a plugin has no `pcall`, so the parent is listed first.
+local function read_if_present(path)
+  local parent, name = string.match(path, "^(.*)/([^/]+)$")
+  for _, entry in ipairs(daukle.list(parent or ".") or {}) do
+    if entry.name == (name or path) and entry.kind ~= "directory" then return daukle.read(path) end
+  end
+  return nil
+end
+
 --- A path the reply gives, relative to the build directory, or nil when it lies outside it.
 local function build_relative(path, base, build_root)
   return below(absolute(path, base), normalised(build_root))
@@ -267,7 +316,7 @@ end
 
 return { FILE = FILE, text = text, is_absolute = is_absolute, normalised = normalised,
          project_relative = project_relative,
-         build_relative = build_relative,
+         build_relative = build_relative, read_if_present = read_if_present, fetched_place_of = fetched_place_of, fetched_name_of = fetched_name_of,
          name_of_id = name_of_id, is_project_interface = is_project_interface, is_listed = is_listed,
          dependency_names = dependency_names, flattened_links = flattened_links,
          is_dashboard_target = is_dashboard_target, object_library_of = object_library_of }
