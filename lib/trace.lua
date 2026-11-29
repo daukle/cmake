@@ -329,6 +329,8 @@ local function visit(entry, from_relative, roots, state, order, scope, listfile)
   local command = string.lower(entry.cmd)
   if FETCH_COMMANDS[command] ~= nil then
     record_fetch_command(state, FETCH_COMMANDS[command], args, where, order, scope, directory_of(listfile))
+  elseif command == "add_subdirectory" and args[1] ~= nil then
+    state.fetch.parents[plan.absolute(args[1], directory_of(listfile))] = directory_of(listfile)
   elseif DIRECTORY_COMMANDS[command] then
     state.fetch.directory_calls[#state.fetch.directory_calls + 1] = { command = command, args = args, where = where,
                                                                       order = order, directory = directory_of(listfile) }
@@ -443,6 +445,7 @@ end
 --- cheap.
 local TRACED = { file = true, configure_file = true, project = true, add_custom_target = true, set = true,
                  unset = true, option = true, cmake_dependent_option = true, list = true, string = true }
+TRACED.add_subdirectory = true
 for command in pairs(DIRECTORY_COMMANDS) do TRACED[command] = true end
 
 local function track_block(state, command, global, order)
@@ -487,7 +490,8 @@ end
 local function new_state(roots)
   return { files = {}, projects = {}, sources = {}, custom_targets = {}, calls = {}, functions = {}, blocks = {},
            fetch = { declared = {}, made_available = {}, populated = {}, sets = {}, touches = {}, reads = {},
-                     writes = {}, nested_declared = {}, parent_sets = {}, directory_calls = {}, seen = {} },
+                     writes = {}, nested_declared = {}, parent_sets = {}, directory_calls = {}, parents = {},
+                     seen = {} },
            project = plan.normalised(roots.project), build = plan.normalised(roots.build) }
 end
 
@@ -498,7 +502,9 @@ end
 --- `fetch` holds what FetchContent did: `declared` by lowercased name `{ name, args, where, order, conflict }`,
 --- `made_available` and `populated` as `{ names, where, order, scope, directory }` in trace order, the
 --- project's own `directory_calls` (`include_directories`, `add_compile_options`, `add_definitions` and the
---- other commands of `DIRECTORY_COMMANDS`) as `{ command, args, where, order, directory }`, the project's own
+--- other commands of `DIRECTORY_COMMANDS`) as `{ command, args, where, order, directory }`, `parents` the
+--- directory each of the project's own `add_subdirectory` calls added from, by the added source directory, the
+--- project's own
 --- `sets` (`set` and `unset`) as `{ args, unset, where, order, scope, directory }` and `touches` (`option`, `list`,
 --- `string`, `cmake_dependent_option`) as `{ command, args, where, order }`, `reads` by fetched name the set
 --- of words its own calls spell, `writes` the build-relative files a fetched project wrote, each with its

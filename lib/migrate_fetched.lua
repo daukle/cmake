@@ -370,8 +370,14 @@ local SETTING_OF_COMMAND = {
   add_compile_options = "compileOptions", add_link_options = "linkOptions", add_compile_definitions = "defines",
 }
 
-local function is_within(directory, ancestor)
-  return directory == ancestor or string.sub(directory, 1, #ancestor + 1) == ancestor .. "/"
+--- @implNote along the directories `add_subdirectory` added, not their paths: a sibling `a` of `a/b` is no
+--- ancestor of it, and `add_subdirectory(../shared bin)` adds a child.
+local function inherits_from(parents, directory, ancestor)
+  while directory ~= nil do
+    if directory == ancestor then return true end
+    directory = parents[directory]
+  end
+  return false
 end
 
 local function words_of(args)
@@ -476,7 +482,7 @@ local function includes_first_set(fetch, made_available)
   for _, set in ipairs(fetch.sets) do
     local value = string.upper(set.args[2] or "")
     if set.args[1] == "CMAKE_INCLUDE_DIRECTORIES_BEFORE" and not set.unset and set.order < made_available.order
-       and is_within(made_available.directory, set.directory) and not FALSE_WORDS[value]
+       and inherits_from(fetch.parents, made_available.directory, set.directory) and not FALSE_WORDS[value]
        and string.match(value, "%-NOTFOUND$") == nil then
       return set
     end
@@ -496,7 +502,7 @@ local function directory_settings_of(fetch, made_available, place)
                               ordering.where), ordering.where
   end
   for _, call in ipairs(fetch.directory_calls) do
-    if call.order < made_available.order and is_within(made_available.directory, call.directory) then
+    if call.order < made_available.order and inherits_from(fetch.parents, made_available.directory, call.directory) then
       local why = add_directory_call(settings, call, place)
       if why ~= nil then return nil, why, call.where end
     end
