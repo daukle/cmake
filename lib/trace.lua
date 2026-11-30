@@ -328,7 +328,8 @@ local CARRIED_TARGET_PROPERTIES = { C_VISIBILITY_PRESET = true, CXX_VISIBILITY_P
                                     VISIBILITY_INLINES_HIDDEN = true, PREFIX = true, SUFFIX = true,
                                     UNITY_BUILD = true, UNITY_BUILD_BATCH_SIZE = true, UNITY_BUILD_MODE = true,
                                     UNITY_BUILD_CODE_BEFORE_INCLUDE = true, UNITY_BUILD_CODE_AFTER_INCLUDE = true,
-                                    UNITY_BUILD_UNIQUE_ID = true }
+                                    UNITY_BUILD_UNIQUE_ID = true, UNITY_BUILD_RELOCATABLE = true,
+                                    UNITY_BUILD_FILENAME_PREFIX = true }
 
 local function record_target_property(state, targets, name, value, where)
   if not CARRIED_TARGET_PROPERTIES[name] then return end
@@ -347,6 +348,9 @@ local INITIALISING_VARIABLES = { CMAKE_C_VISIBILITY_PRESET = "C_VISIBILITY_PRESE
 --- @implNote a directory's variables reach each directory it adds and each function and block in them, and a
 --- function's or a block's reach only what runs inside it; a directory added before the set ran before it too,
 --- so the trace's order leaves it out.
+--- @implNote approximated: a scope names only its innermost function, so a set in a function does not reach a
+--- target created in a function it calls, nor in a directory a function or a `block()` that set it adds. Such a
+--- target lacks the property, and the proof fails rather than passes.
 local function reaches(set, created, parents)
   if set.order >= created.order then return false end
   if set.scope == set.directory then return plan.inherits_from(parents, created.directory, set.directory) end
@@ -416,6 +420,13 @@ end
 
 local CREATING_COMMANDS = { add_library = true, add_executable = true }
 
+local function creates_a_built_target(args)
+  for _, argument in ipairs(args) do
+    if argument == "ALIAS" or argument == "IMPORTED" then return false end
+  end
+  return true
+end
+
 local function visit(entry, from_relative, roots, state, order, scope, listfile)
   local where = from_relative .. ":" .. string.format("%d", entry.line or 0)
   local args = entry.args or {}
@@ -434,8 +445,9 @@ local function visit(entry, from_relative, roots, state, order, scope, listfile)
                                                 order = order, scope = scope, directory = directory_of(listfile) }
   elseif TOUCHING_COMMANDS[command] then
     state.fetch.touches[#state.fetch.touches + 1] = { command = command, args = args, where = where, order = order }
-  elseif CREATING_COMMANDS[command] and args[1] ~= nil and args[2] ~= "ALIAS" and args[2] ~= "IMPORTED" then
-    state.created[args[1]] = state.created[args[1]] or { order = order, scope = scope, directory = directory_of(listfile) }
+  elseif CREATING_COMMANDS[command] and args[1] ~= nil and creates_a_built_target(args) then
+    state.created[args[1]] = state.created[args[1]]
+                             or { order = order, scope = scope, directory = directory_of(listfile) }
   elseif command == "project" and args[1] ~= nil then
     state.projects[args[1]] = true
   elseif command == "file" and WRITES[args[1]] then
@@ -787,5 +799,6 @@ local function directory_state(writes, directory)
   return unknown or { carried = paths }
 end
 
-return { FILE = FILE, is_scoped_elsewhere = is_scoped_elsewhere, parts_of = parts_of, plan_line = plan_line, scan = scan, listings_of = listings_of,
-         directory_state = directory_state, fetched_written_lines = fetched_written_lines }
+return { FILE = FILE, INITIALISING_VARIABLES = INITIALISING_VARIABLES, is_scoped_elsewhere = is_scoped_elsewhere,
+         initialised_value = initialised_value, parts_of = parts_of, plan_line = plan_line, scan = scan,
+         listings_of = listings_of, directory_state = directory_state, fetched_written_lines = fetched_written_lines }

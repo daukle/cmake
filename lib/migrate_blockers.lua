@@ -84,7 +84,7 @@ local function source_blocker(target, source, where, reply, root, writes)
 end
 
 local function properties_of(target, writes)
-  return (writes.target_properties or {})[target.name] or {}
+  return plan.compiled_properties((writes.target_properties or {})[target.name] or {}, target)
 end
 
 local function builds_a_unity_build(target, writes)
@@ -343,7 +343,8 @@ local function affix_blockers(target, writes, out)
 end
 
 local UNITY_PROPERTIES_NOT_CARRIED = { "UNITY_BUILD_CODE_BEFORE_INCLUDE", "UNITY_BUILD_CODE_AFTER_INCLUDE",
-                                       "UNITY_BUILD_UNIQUE_ID" }
+                                       "UNITY_BUILD_UNIQUE_ID", "UNITY_BUILD_RELOCATABLE",
+                                       "UNITY_BUILD_FILENAME_PREFIX" }
 
 --- What blocks the unity build a target's own `UNITY_BUILD` asks for: a mode other than batches, a batch size
 --- that is not a whole number, or a property that changes the unity sources' text.
@@ -373,11 +374,40 @@ local VISIBILITY_VARIABLES = { CMAKE_C_VISIBILITY_PRESET = true, CMAKE_CXX_VISIB
                                CMAKE_VISIBILITY_INLINES_HIDDEN = true }
 
 local UNITY_VARIABLES = { CMAKE_UNITY_BUILD = true, CMAKE_UNITY_BUILD_BATCH_SIZE = true, CMAKE_UNITY_BUILD_MODE = true,
-                          CMAKE_UNITY_BUILD_UNIQUE_ID = true }
+                          CMAKE_UNITY_BUILD_UNIQUE_ID = true, CMAKE_UNITY_BUILD_RELOCATABLE = true }
+
+--- The project's own `FetchContent_MakeAvailable` and `FetchContent_Populate` calls.
+local function fetch_calls_of(fetch)
+  local calls = {}
+  for _, kind in ipairs({ "made_available", "populated" }) do
+    for _, call in ipairs(fetch[kind] or {}) do calls[#calls + 1] = call end
+  end
+  return calls
+end
+
+--- @implNote the variable reaches the fetched project's own targets too, which the generated build declares
+--- without it, as `migrate_fetched` refuses a `CMAKE_INCLUDE_DIRECTORIES_BEFORE` in force at a fetch.
+local function visibility_reaching_a_fetch_blockers(fetch, out)
+  local seen = {}
+  for _, call in ipairs(fetch_calls_of(fetch)) do
+    for variable in pairs(trace.INITIALISING_VARIABLES) do
+      local value = trace.initialised_value(fetch.sets, variable, call, fetch.parents)
+      local key = value ~= nil and (variable .. " " .. value.where .. " " .. call.where) or nil
+      if key ~= nil and not seen[key] then
+        seen[key] = true
+        out[#out + 1] = blocker("set(" .. variable .. ")", value.where, string.format("gives a visibility to the"
+                                .. " targets of %s, which FetchContent made available after it, and daukle/cmake"
+                                .. " does not carry it into a fetched project", table.concat(call.names, " ")),
+                                REQUIREMENTS_ROW)
+      end
+    end
+  end
+end
 
 --- @implNote such a variable initialises the property of every target declared after it in its scope; the trace
 --- gives each target the visibility one set in a directory, function or block gave it, and follows no unity one.
 local function initialising_variable_blockers(writes, out)
+  if writes.fetch ~= nil then visibility_reaching_a_fetch_blockers(writes.fetch, out) end
   for _, set in ipairs(writes.fetch ~= nil and writes.fetch.sets or {}) do
     local construct = "set(" .. set.args[1] .. ")"
     if VISIBILITY_VARIABLES[set.args[1]] and trace.is_scoped_elsewhere(set) then

@@ -111,25 +111,44 @@ local function name_lists_of(test, blockers)
   return lists
 end
 
+--- Whether a value holds an absolute path below the project or the read's build, in any spelling CMake writes.
+local function holds_a_path_into(value, reply, root)
+  local folded = string.lower((string.gsub(value, "\\", "/")))
+  for _, base in ipairs({ reply.build_root, root }) do
+    if string.find(folded, string.lower(plan.normalised(base)), 1, true) ~= nil then return true end
+  end
+  return false
+end
+
+--- Why one `ENVIRONMENT` assignment cannot be carried, else nil.
+--- @implNote a path into the project or the read's build would be carried as the literal path of the migration's
+--- own read, as a test argument into the old build would be, so it blocks.
+local function environment_why(assignment, name, value, seen, reply, root)
+  if name == nil then
+    return string.format('sets ENVIRONMENT to "%s", which is not a NAME=value daukle/cmake writes', assignment)
+  elseif seen[string.upper(name)] then
+    return string.format("sets %s twice in ENVIRONMENT, and daukle/cmake gives a test each variable once", name)
+  elseif values.escapes_cmake(value) then
+    return string.format('sets %s to "%s" in ENVIRONMENT, which holds a character daukle/cmake refuses in a'
+                         .. ' generated file', name, value)
+  elseif holds_a_path_into(value, reply, root) then
+    return string.format('sets %s in ENVIRONMENT to a path in the project or its build, "%s", which daukle/cmake'
+                         .. ' does not carry', name, value)
+  end
+  return nil
+end
+
 --- A test's `ENVIRONMENT` as `{ name, value }` pairs sorted by name, and a blocker for an assignment
 --- `daukle/cmake` cannot write.
-local function environment_of(test, blockers)
+local function environment_of(test, reply, root, blockers)
   local variables, seen = {}, {}
   for _, assignment in ipairs(list_of(test, "ENVIRONMENT")) do
     local name, value = string.match(assignment, "^([%a_][%w_]*)=(.*)$")
-    local why = nil
-    if name == nil then
-      why = string.format('sets ENVIRONMENT to "%s", which is not a NAME=value daukle/cmake writes', assignment)
-    elseif seen[name] then
-      why = string.format("sets %s twice in ENVIRONMENT, and daukle/cmake gives a test each variable once", name)
-    elseif values.escapes_cmake(value) then
-      why = string.format('sets %s to "%s" in ENVIRONMENT, which holds a character daukle/cmake refuses in a'
-                          .. ' generated file', name, value)
-    end
+    local why = environment_why(assignment, name, value, seen, reply, root)
     if why ~= nil then
       blockers[#blockers + 1] = blocker(test, why)
     else
-      seen[name] = true
+      seen[string.upper(name)] = true
       variables[#variables + 1] = { name = name, value = value }
     end
   end
@@ -191,7 +210,7 @@ local function test_entry(test, reply, root, blockers)
   local entry = { name = test.name, target = target, args = args, workingDirectory = directory,
                   labels = list_of(test, "LABELS"), timeout = timeout,
                   willFail = will_fail == true or will_fail == "ON" or will_fail == "TRUE" or will_fail == "1",
-                  environment = environment_of(test, blockers) }
+                  environment = environment_of(test, reply, root, blockers) }
   for key, names in pairs(name_lists_of(test, blockers)) do entry[key] = names end
   return entry
 end

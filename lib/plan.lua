@@ -73,6 +73,21 @@ local function path_line(kind, path, roots)
   return "  " .. kind .. " " .. relative
 end
 
+local LANGUAGE_PRESETS = { C = "C_VISIBILITY_PRESET", CXX = "CXX_VISIBILITY_PRESET" }
+
+--- A target's carried properties without the visibility preset of a language it compiles nothing in.
+--- @implNote such a preset changes no flag, so a variable that set it for every target does not block one.
+local function compiled_properties(properties, target)
+  local compiled = {}
+  for _, group in ipairs(target.compileGroups or {}) do compiled[group.language or ""] = true end
+  local kept = {}
+  for name, property in pairs(properties) do kept[name] = property end
+  for language, name in pairs(LANGUAGE_PRESETS) do
+    if not compiled[language] then kept[name] = nil end
+  end
+  return kept
+end
+
 --- Whether a directory is an ancestor of another, or the directory itself.
 --- @implNote along the directories `add_subdirectory` added, not their paths: a sibling `a` of `a/b` is no
 --- ancestor of it, and `add_subdirectory(../shared bin)` adds a child.
@@ -139,6 +154,14 @@ local function unity_source_of(source, target, reply)
   return { batch = batch, language = language, path = in_build }
 end
 
+--- An included path as a unity source spells it: an absolute one by its root, a relative one as written.
+--- @implNote a relative include is kept as written, so a property that makes CMake write one, such as
+--- `UNITY_BUILD_RELOCATABLE`, changes the line rather than resolving to the same file.
+local function included_spelling(included, roots)
+  if not is_absolute(included) then return "includes-as-written " .. string.gsub(included, "\\", "/") end
+  return string.sub(path_line("includes", included, roots), 3)
+end
+
 --- @implNote a unity source lies in each build's own target directory, so it is named by its target and
 --- batch, and each file it includes is compared in order: which sources share a batch decides what one
 --- translation unit sees.
@@ -148,7 +171,7 @@ local function unity_lines(unity, target, roots)
   if text == nil then return { prefix .. " absent" } end
   local lines = {}
   for included in string.gmatch(text, '#include "([^"\n]*)"') do
-    lines[#lines + 1] = string.format("%s %d %s", prefix, #lines + 1, string.sub(path_line("includes", included, roots), 3))
+    lines[#lines + 1] = string.format("%s %d %s", prefix, #lines + 1, included_spelling(included, roots))
   end
   return lines
 end
@@ -361,4 +384,5 @@ return { FILE = FILE, text = text, is_absolute = is_absolute, normalised = norma
          name_of_id = name_of_id, is_project_interface = is_project_interface, is_listed = is_listed,
          dependency_names = dependency_names, flattened_links = flattened_links,
          is_dashboard_target = is_dashboard_target, object_library_of = object_library_of,
-         unity_source_of = unity_source_of, inherits_from = inherits_from }
+         unity_source_of = unity_source_of, inherits_from = inherits_from,
+         compiled_properties = compiled_properties }

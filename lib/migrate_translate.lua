@@ -349,7 +349,7 @@ local function target_entry(target, reply, root, configuration, imported, of_bot
   local groups = target.compileGroups or {}
   local group = groups[1] or {}
   local links, system = links_of(target, reply, imported, fetched_links)
-  local properties = (writes.target_properties or {})[target.name] or {}
+  local properties = plan.compiled_properties((writes.target_properties or {})[target.name] or {}, target)
   local function options_of(each) return nonempty(compile_options_of(each, target, reply, configuration)) end
   local unity_build = is_set(properties.UNITY_BUILD)
   local entry = {

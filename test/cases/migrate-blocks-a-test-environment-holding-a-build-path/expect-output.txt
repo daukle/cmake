@@ -1,0 +1,1 @@
+reads: sets DATA in ENVIRONMENT to a path in the project or its build
