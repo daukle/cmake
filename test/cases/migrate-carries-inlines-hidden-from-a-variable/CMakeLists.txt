@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(inlined LANGUAGES CXX)
+add_executable(app main.cpp)
+set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
+add_library(core STATIC core.cpp)
+target_link_libraries(app PRIVATE core)

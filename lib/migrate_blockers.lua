@@ -369,26 +369,23 @@ local function unity_blockers(target, writes, out)
   end
 end
 
---- The variables that initialise a property of every target declared after them, each with what it gives.
-local INITIALISING_VARIABLES = {
-  CMAKE_C_VISIBILITY_PRESET = { what = "a visibility", row = REQUIREMENTS_ROW },
-  CMAKE_CXX_VISIBILITY_PRESET = { what = "a visibility", row = REQUIREMENTS_ROW },
-  CMAKE_VISIBILITY_INLINES_HIDDEN = { what = "a visibility", row = REQUIREMENTS_ROW },
-  CMAKE_UNITY_BUILD = { what = "a unity build", row = TARGETS_ROW },
-  CMAKE_UNITY_BUILD_BATCH_SIZE = { what = "a unity build", row = TARGETS_ROW },
-  CMAKE_UNITY_BUILD_MODE = { what = "a unity build", row = TARGETS_ROW },
-  CMAKE_UNITY_BUILD_UNIQUE_ID = { what = "a unity build", row = TARGETS_ROW },
-}
+local VISIBILITY_VARIABLES = { CMAKE_C_VISIBILITY_PRESET = true, CMAKE_CXX_VISIBILITY_PRESET = true,
+                               CMAKE_VISIBILITY_INLINES_HIDDEN = true }
 
---- @implNote such a variable initialises the property of every target declared after it in its scope, which the
---- translation does not follow; a target's own property it does.
+local UNITY_VARIABLES = { CMAKE_UNITY_BUILD = true, CMAKE_UNITY_BUILD_BATCH_SIZE = true, CMAKE_UNITY_BUILD_MODE = true,
+                          CMAKE_UNITY_BUILD_UNIQUE_ID = true }
+
+--- @implNote such a variable initialises the property of every target declared after it in its scope; the trace
+--- gives each target the visibility one set in a directory, function or block gave it, and follows no unity one.
 local function initialising_variable_blockers(writes, out)
   for _, set in ipairs(writes.fetch ~= nil and writes.fetch.sets or {}) do
-    local variable = INITIALISING_VARIABLES[set.args[1]]
-    if variable ~= nil then
-      out[#out + 1] = blocker("set(" .. set.args[1] .. ")", set.where, string.format("gives the targets declared"
-                              .. " after it %s, which daukle/cmake carries only from a target's own property",
-                              variable.what), variable.row)
+    local construct = "set(" .. set.args[1] .. ")"
+    if VISIBILITY_VARIABLES[set.args[1]] and trace.is_scoped_elsewhere(set) then
+      out[#out + 1] = blocker(construct, set.where, "gives the targets declared after it a visibility from the cache"
+                              .. " or a parent scope, which daukle/cmake does not follow", REQUIREMENTS_ROW)
+    elseif UNITY_VARIABLES[set.args[1]] then
+      out[#out + 1] = blocker(construct, set.where, "gives the targets declared after it a unity build, which"
+                              .. " daukle/cmake carries only from a target's own property", TARGETS_ROW)
     end
   end
 end

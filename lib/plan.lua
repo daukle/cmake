@@ -73,6 +73,18 @@ local function path_line(kind, path, roots)
   return "  " .. kind .. " " .. relative
 end
 
+--- Whether a directory is an ancestor of another, or the directory itself.
+--- @implNote along the directories `add_subdirectory` added, not their paths: a sibling `a` of `a/b` is no
+--- ancestor of it, and `add_subdirectory(../shared bin)` adds a child.
+--- @param parents by each directory `add_subdirectory` added, the directory that added it
+local function inherits_from(parents, directory, ancestor)
+  while directory ~= nil do
+    if directory == ancestor then return true end
+    directory = parents[directory]
+  end
+  return false
+end
+
 --- The name a file API id gives a target, without its directory hash.
 local function name_of_id(id)
   return (string.gsub(id, "::@[%x]+$", ""))
@@ -349,4 +361,4 @@ return { FILE = FILE, text = text, is_absolute = is_absolute, normalised = norma
          name_of_id = name_of_id, is_project_interface = is_project_interface, is_listed = is_listed,
          dependency_names = dependency_names, flattened_links = flattened_links,
          is_dashboard_target = is_dashboard_target, object_library_of = object_library_of,
-         unity_source_of = unity_source_of }
+         unity_source_of = unity_source_of, inherits_from = inherits_from }

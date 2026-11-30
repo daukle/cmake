@@ -338,6 +338,56 @@ local function record_target_property(state, targets, name, value, where)
   end
 end
 
+--- The variables that initialise a carried property of each target created after them, by the property.
+local INITIALISING_VARIABLES = { CMAKE_C_VISIBILITY_PRESET = "C_VISIBILITY_PRESET",
+                                 CMAKE_CXX_VISIBILITY_PRESET = "CXX_VISIBILITY_PRESET",
+                                 CMAKE_VISIBILITY_INLINES_HIDDEN = "VISIBILITY_INLINES_HIDDEN" }
+
+--- Whether a set's variable is the target's own copy where the target was created.
+--- @implNote a directory's variables reach each directory it adds and each function and block in them, and a
+--- function's or a block's reach only what runs inside it; a directory added before the set ran before it too,
+--- so the trace's order leaves it out.
+local function reaches(set, created, parents)
+  if set.order >= created.order then return false end
+  if set.scope == set.directory then return plan.inherits_from(parents, created.directory, set.directory) end
+  return created.scope == set.scope or string.sub(created.scope, 1, #set.scope + 1) == set.scope .. "|"
+end
+
+local function is_scoped_elsewhere(set)
+  for _, argument in ipairs(set.args) do
+    if argument == "CACHE" or argument == "PARENT_SCOPE" then return true end
+  end
+  return false
+end
+
+--- The value the last `set` or `unset` of a variable reaching a target gave it, as `{ value, where }`, else nil.
+local function initialised_value(sets, variable, created, parents)
+  local found = nil
+  for _, set in ipairs(sets) do
+    if set.args[1] == variable and not is_scoped_elsewhere(set) and reaches(set, created, parents) then
+      local value = table.concat(set.args, ";", 2)
+      found = (not set.unset and value ~= "") and { value = value, where = set.where } or nil
+    end
+  end
+  return found
+end
+
+--- Gives each target created in the project the property a variable initialised, where it set none of its own.
+local function record_initialised_properties(state)
+  for name, created in pairs(state.created) do
+    for variable, property in pairs(INITIALISING_VARIABLES) do
+      local own = state.target_properties[name]
+      if own == nil or own[property] == nil then
+        local value = initialised_value(state.fetch.sets, variable, created, state.fetch.parents)
+        if value ~= nil then
+          state.target_properties[name] = own or {}
+          state.target_properties[name][property] = value
+        end
+      end
+    end
+  end
+end
+
 local SET_PROPERTY_MODES = { APPEND = true, APPEND_STRING = true }
 
 --- @implNote an appended value is recorded as the whole value, which is what it is on a property nothing set before.
@@ -364,6 +414,8 @@ local function record_target_properties(state, command, args, where)
   end
 end
 
+local CREATING_COMMANDS = { add_library = true, add_executable = true }
+
 local function visit(entry, from_relative, roots, state, order, scope, listfile)
   local where = from_relative .. ":" .. string.format("%d", entry.line or 0)
   local args = entry.args or {}
@@ -382,6 +434,8 @@ local function visit(entry, from_relative, roots, state, order, scope, listfile)
                                                 order = order, scope = scope, directory = directory_of(listfile) }
   elseif TOUCHING_COMMANDS[command] then
     state.fetch.touches[#state.fetch.touches + 1] = { command = command, args = args, where = where, order = order }
+  elseif CREATING_COMMANDS[command] and args[1] ~= nil and args[2] ~= "ALIAS" and args[2] ~= "IMPORTED" then
+    state.created[args[1]] = state.created[args[1]] or { order = order, scope = scope, directory = directory_of(listfile) }
   elseif command == "project" and args[1] ~= nil then
     state.projects[args[1]] = true
   elseif command == "file" and WRITES[args[1]] then
@@ -493,7 +547,8 @@ end
 --- cheap.
 local TRACED = { file = true, configure_file = true, project = true, add_custom_target = true, set = true,
                  unset = true, option = true, cmake_dependent_option = true, list = true, string = true,
-                 add_subdirectory = true, set_target_properties = true, set_property = true }
+                 add_subdirectory = true, set_target_properties = true, set_property = true, add_library = true,
+                 add_executable = true }
 for command in pairs(DIRECTORY_COMMANDS) do TRACED[command] = true end
 
 local function track_block(state, command, global, order)
@@ -537,7 +592,7 @@ end
 
 local function new_state(roots)
   return { files = {}, projects = {}, sources = {}, custom_targets = {}, calls = {}, functions = {}, blocks = {},
-           target_properties = {},
+           target_properties = {}, created = {},
            fetch = { declared = {}, made_available = {}, populated = {}, sets = {}, touches = {}, reads = {},
                      writes = {}, nested_declared = {}, parent_sets = {}, directory_calls = {}, parents = {},
                      own_definitions = {}, seen = {} },
@@ -549,7 +604,7 @@ end
 --- `file(APPEND)`, `configured` holds `{ template, where }` for `configure_file`, and `custom_targets` holds
 --- `{ words, where }` by name for `add_custom_target`, its words after the name as the trace expanded them, and
 --- `target_properties` holds each target's `CARRIED_TARGET_PROPERTIES` as `{ value, where }` by property name, the
---- last call winning.
+--- last call winning, and the property a variable of `INITIALISING_VARIABLES` gave a target that set none.
 --- `fetch` holds what FetchContent did: `declared` by lowercased name `{ name, args, where, order, conflict }`;
 --- `made_available` and `populated` as `{ names, where, order, scope, directory }` in trace order; the project's
 --- own `directory_calls` (the commands of `DIRECTORY_COMMANDS`) as `{ command, args, where, order, directory }`;
@@ -585,6 +640,7 @@ local function scan(trace_text, roots)
     else configured[path] = { template = file.template, where = file.where } end
   end
   state.fetch.seen = nil
+  record_initialised_properties(state)
   return { written = written, configured = configured, custom_targets = state.custom_targets, fetch = state.fetch,
            target_properties = state.target_properties }
 end
@@ -731,5 +787,5 @@ local function directory_state(writes, directory)
   return unknown or { carried = paths }
 end
 
-return { FILE = FILE, parts_of = parts_of, plan_line = plan_line, scan = scan, listings_of = listings_of,
+return { FILE = FILE, is_scoped_elsewhere = is_scoped_elsewhere, parts_of = parts_of, plan_line = plan_line, scan = scan, listings_of = listings_of,
          directory_state = directory_state, fetched_written_lines = fetched_written_lines }
