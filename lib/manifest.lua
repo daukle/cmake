@@ -4,6 +4,7 @@ local tests = daukle.require("lib/tests")
 local run_targets = daukle.require("lib/run_targets")
 local find_packages = daukle.require("lib/find_packages")
 local fetched = daukle.require("lib/fetched")
+local configured_files = daukle.require("lib/configured_files")
 
 local LANGUAGES = { c = "C", ["c++"] = "CXX" }
 local STANDARD_PROPERTY = { c = "C_STANDARD", ["c++"] = "CXX_STANDARD" }
@@ -154,14 +155,6 @@ local function text_parts_of(value, at)
   return parts
 end
 
-local function written_path_of(value, at)
-  values.checked_build_path(value, at, "paths", "path", "no file, so name one in it")
-  if string.match(value, "/$") ~= nil then
-    error(string.format('"%s" names "%s", a directory, and a written file needs a file name', at, value), 0)
-  end
-  return value
-end
-
 --- The files the generated build writes into its build directory when it configures.
 local function written_files_of(value)
   if value == nil then return {} end
@@ -180,7 +173,7 @@ local function written_files_of(value)
         error(string.format('"%s" is not a key a written file knows, in %s', tostring(key), at), 0)
       end
     end
-    local path = written_path_of(entry.path, at .. ".path")
+    local path = values.checked_build_file(entry.path, at .. ".path")
     if seen[path] ~= nil then
       error(string.format('%s and %s both write "%s": a file has one text', seen[path], at, path), 0)
     end
@@ -314,6 +307,7 @@ local function read(context)
   refuse_a_runtime_directory(configure_args, project_targets)
 
   local cmake_version = version_of(context)
+  local written_files = written_files_of(config.writtenFiles)
   return {
     version = cmake_version,
     minimum_required = minimum_required_of(config.minimumRequired, cmake_version),
@@ -333,7 +327,8 @@ local function read(context)
     tests = tests.tests_of(config, project_targets),
     runTargets = run_targets.run_targets_of(config, project_targets),
     dashboard = dashboard_of(config.dashboard),
-    writtenFiles = written_files_of(config.writtenFiles),
+    writtenFiles = written_files,
+    configuredFiles = configured_files.configured_files_of(config.configuredFiles, written_files),
     testArgs = values.string_list(config.testArgs, "testArgs", "arguments", "argument"),
     dependencies = dependencies,
     findPackages = found,

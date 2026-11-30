@@ -1,0 +1,9 @@
+path = "include/version.h"
+template = "version.h.in"
+atOnly = true
+
+build = "include"
+
+PROJECT_VERSION = "1.2.3"
+PROJECT_VERSION_MAJOR = "1"
+VERSIONED_CODENAME = "lantern"

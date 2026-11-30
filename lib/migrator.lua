@@ -48,6 +48,12 @@ local function nested_project_note(context, translated)
                        .. " name and version", translated.project, version, within(context.dir, ROOT_FILE))
 end
 
+local function templates_of(config)
+  local templates = {}
+  for _, file in ipairs(config.configuredFiles or {}) do templates[file.template] = true end
+  return templates
+end
+
 --- @param provision function(context, version, program) -> the provisioned `cmake` or `ctest`
 local function run_with(provision)
   return function(context)
@@ -57,7 +63,7 @@ local function run_with(provision)
     local translated = migrate_translate.translate(reply, root, migrate_read.BUILD_TYPE,
                                                    daukle.read(within(context.dir, ROOT_FILE)),
                                                    migrate_read.CMAKE_VERSION, read.writes, read.fetched)
-    migrate_read.write_plan(read, translated.config.writtenFiles)
+    migrate_read.write_plan(read, translated.config.writtenFiles, translated.config.configuredFiles)
     if #read.tests > 0 then translated.config.tests = migrate_tests.manifest_entries(read.tests) end
     if #read.run_targets.carried > 0 then
       translated.config.runTargets = migrate_run_targets.manifest_entries(read.run_targets.carried)
@@ -76,7 +82,7 @@ local function run_with(provision)
                                                    read.fetched), read.fetched.blockers),
                         read.test_blockers),
       notes = notes,
-      owned = migrate_owned.paths(context, reply, root),
+      owned = migrate_owned.paths(context, reply, root, templates_of(translated.config)),
       proof = proof_of(context),
     }
   end

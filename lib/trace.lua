@@ -1,5 +1,6 @@
 local plan = daukle.require("lib/plan")
 local values = daukle.require("lib/values")
+local taint = daukle.require("lib/taint")
 
 local FILE = "trace.json"
 
@@ -232,12 +233,38 @@ local function record_write(files, args, where, references, build)
   files[relative] = { text = text, where = where, references = references }
 end
 
-local function record_configure(files, args, from_relative, where, project, build)
+--- The `configure_file` options that change the text it writes, which the migration does not carry.
+local TEXT_MODES = { COPYONLY = true, ESCAPE_QUOTES = true, NEWLINE_STYLE = true }
+
+--- The template a `configure_file` reads, as `{ path, place }`: relative to the project with `place` `project`,
+--- else relative to the build with `build`, else absolute with `outside`.
+--- @implNote a relative template lies in the current source directory, the directory of the listfile it ran under.
+local function template_of(argument, listfile, state)
+  local full = is_absolute(argument) and plan.normalised(argument)
+               or plan.normalised(directory_of(listfile) .. "/" .. argument)
+  local in_build = below(full, state.build)
+  if in_build ~= nil then return { path = in_build, place = "build" } end
+  local in_project = below(full, state.project)
+  if in_project ~= nil then return { path = in_project, place = "project" } end
+  return { path = full, place = "outside" }
+end
+
+local function record_configure(state, args, call)
   if args[1] == nil or args[2] == nil then return end
-  local relative = below(configured_output(args[2], from_relative, build), build)
-  if relative == nil then return end
-  local template = is_absolute(args[1]) and below(plan.normalised(args[1]), project) or args[1]
-  files[relative] = { template = template, where = where }
+  local output = configured_output(args[2], call.listfile_relative, state.build)
+  local relative = below(output, state.build)
+  if relative == nil then
+    state.configured_outside[#state.configured_outside + 1] = { path = below(output, state.project) or output,
+                                                                where = call.where }
+    return
+  end
+  local mode, at_only = nil, false
+  for index = 3, #args do
+    if TEXT_MODES[args[index]] and mode == nil then mode = args[index] end
+    if args[index] == "@ONLY" then at_only = true end
+  end
+  state.files[relative] = { template = template_of(args[1], call.listfile, state), where = call.where,
+                            order = call.order, at_only = at_only, mode = mode, evaluated = call.evaluated }
 end
 
 local function is_spelled(reference, projects)
@@ -456,8 +483,10 @@ local function visit(entry, from_relative, roots, state, order, scope, listfile)
                        or text_references_of(call_text(entry, from_relative, roots.read_source, state.sources))
     record_write(state.files, args, evaluated or where, references, state.build)
   elseif command == "configure_file" then
-    record_configure(state.files, args, below(listfile, state.project) or from_relative, where, state.project,
-                     state.build)
+    local evaluated = evaluated_in(from_relative)
+    record_configure(state, args, { listfile_relative = below(listfile, state.project) or from_relative,
+                                    listfile = listfile, where = evaluated or where, order = order,
+                                    evaluated = evaluated ~= nil })
   elseif command == "add_custom_target" and args[1] ~= nil then
     local words = {}
     for index = 2, #args do words[#words + 1] = args[index] end
@@ -602,9 +631,27 @@ local function scope_of(state, line, command, file, order)
   return scope, listfile
 end
 
+--- Records what one call outside a fetched project sets from this host, and what a project's own call carries.
+local function record_taint(state, entry, command, from_relative, roots, order)
+  local args = entry.args or {}
+  local file = from_relative or string.match(plan.normalised(entry.file or ""), "([^/]*)$")
+  local where = file .. ":" .. string.format("%d", entry.line or 0)
+  taint.record_source(state.taint, command, args, where, order, from_relative ~= nil)
+  if from_relative == nil then return end
+  local evaluated = evaluated_in(from_relative)
+  if evaluated ~= nil then return taint.record_evaluated(state.taint, command, args, evaluated, order) end
+  if not taint.carries(command) then return end
+  local raw = arguments_of(call_text(entry, from_relative, roots.read_source, state.sources))
+  local references = {}
+  for _, argument in ipairs(raw) do
+    if argument.expands then references_in(argument.text, references) end
+  end
+  taint.record_carry(state.taint, command, args, raw, references, where, order)
+end
+
 local function new_state(roots)
-  return { files = {}, projects = {}, sources = {}, custom_targets = {}, calls = {}, functions = {}, blocks = {},
-           target_properties = {}, created = {},
+  return { files = {}, configured_outside = {}, taint = taint.new(), projects = {}, sources = {}, custom_targets = {},
+           calls = {}, functions = {}, blocks = {}, target_properties = {}, created = {},
            fetch = { declared = {}, made_available = {}, populated = {}, sets = {}, touches = {}, reads = {},
                      writes = {}, nested_declared = {}, parent_sets = {}, directory_calls = {}, parents = {},
                      own_definitions = {}, seen = {} },
@@ -613,7 +660,9 @@ end
 
 --- Every file the project's own CMake files wrote into the build, in trace order, the last writer
 --- winning: `written` holds `{ parts, where, refused, unspellable }` for `file(WRITE)` and
---- `file(APPEND)`, `configured` holds `{ template, where }` for `configure_file`, and `custom_targets` holds
+--- `file(APPEND)`, `configured` holds `{ template = { path, place }, where, order, at_only, mode, evaluated }` for
+--- `configure_file`, `configured_outside` each `{ path, where }` of one whose output lies outside the build, `taint`
+--- what `lib/taint` recorded, and `custom_targets` holds
 --- `{ words, where }` by name for `add_custom_target`, its words after the name as the trace expanded them, and
 --- `target_properties` holds each target's `CARRIED_TARGET_PROPERTIES` as `{ value, where }` by property name, the
 --- last call winning, and the property a variable of `INITIALISING_VARIABLES` gave a target that set none.
@@ -640,20 +689,24 @@ local function scan(trace_text, roots)
     local fetched_name, fetched_file = fetched_file_of(file, state.build)
     if fetched_name ~= nil then
       visit_fetched(line, fetched_file, fetched_name, roots, state, command, order, listfile)
-    elseif TRACED[command] or FETCH_COMMANDS[command] then
+    elseif TRACED[command] or FETCH_COMMANDS[command] or taint.reads(command) then
       local entry = daukle.json_parse(line)
       local from_relative = counted_source(entry, state.project, state.build)
-      if from_relative ~= nil then visit(entry, from_relative, roots, state, order, scope, listfile) end
+      record_taint(state, entry, command, from_relative, roots, order)
+      if from_relative ~= nil and (TRACED[command] or FETCH_COMMANDS[command]) then
+        visit(entry, from_relative, roots, state, order, scope, listfile)
+      end
     end
   end
   local written, configured = {}, {}
   for path, file in pairs(state.files) do
     if file.text ~= nil then written[path] = written_entry(file, roots, state.projects)
-    else configured[path] = { template = file.template, where = file.where } end
+    else configured[path] = file end
   end
   state.fetch.seen = nil
   record_initialised_properties(state)
-  return { written = written, configured = configured, custom_targets = state.custom_targets, fetch = state.fetch,
+  return { written = written, configured = configured, configured_outside = state.configured_outside,
+           taint = state.taint, custom_targets = state.custom_targets, fetch = state.fetch,
            target_properties = state.target_properties }
 end
 
@@ -758,14 +811,18 @@ local function is_written_by_a_carried_fetch(writes, path)
 end
 
 --- What one file the read's configure left in a build directory amounts to: `{ carried = path }`, `{ skipped }`
---- for one no compiler reads, or the reason it blocks, `{ blocked }`, `{ configured }` or `{ unknown }`.
+--- for one no compiler reads, or the reason it blocks, `{ blocked }` or `{ unknown }`.
+--- @implNote a configured file is carried once `migrate_configured.solve_all` gave it values, and blocks with the
+--- reason it recorded otherwise.
 local function file_state(writes, path)
   local configured, written = writes.configured[path], writes.written[path]
   if is_unread_file(path) or is_written_by_a_carried_fetch(writes, path) then return { skipped = true } end
+  if values.escapes_cmake(path) then return { unknown = path } end
+  if configured ~= nil and configured.values ~= nil then return { carried = path } end
   if configured ~= nil then
-    return { configured = { path = path, template = configured.template, where = configured.where } }
+    return { blocked = { path = path, where = configured.where, why = configured.refused } }
   end
-  if written == nil or values.escapes_cmake(path) then return { unknown = path } end
+  if written == nil then return { unknown = path } end
   if written.refused ~= nil then
     return { blocked = { path = path, where = written.where, why = written.refused } }
   end
@@ -780,9 +837,8 @@ end
 --- @param writes `{ written, configured, listings }`, from `scan` and `listings_of`
 --- @param directory relative to the build directory, `.` for the build root
 --- @return `{ carried = paths }` when each file in it is a written file the migration can carry or one no
---- compiler reads, `{ blocked = { path, where, why } }` naming the first written file that is not,
---- `{ configured = { path, template, where } }` when `configure_file` wrote one, `{ unknown = path }` for a
---- file nothing the trace names wrote, else `{}`
+--- compiler reads, `{ blocked = { path, where, why } }` naming the first written or configured file that is not,
+--- `{ unknown = path }` for a file nothing the trace names wrote, else `{}`
 local function directory_state(writes, directory)
   if values.escapes_cmake(directory) or is_unread_directory(directory) then return {} end
   local paths, unknown = {}, nil

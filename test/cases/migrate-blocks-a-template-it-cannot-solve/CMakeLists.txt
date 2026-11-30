@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(joined LANGUAGES C)
+set(FIRST "1")
+set(SECOND "2")
+configure_file(joined.h.in ${CMAKE_BINARY_DIR}/include/joined.h @ONLY)
+add_executable(app main.c)
+target_include_directories(app PRIVATE ${CMAKE_BINARY_DIR}/include)

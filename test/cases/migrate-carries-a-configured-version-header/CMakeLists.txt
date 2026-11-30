@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(versioned VERSION 1.2.3 LANGUAGES C)
+set(VERSIONED_CODENAME "lantern")
+configure_file(version.h.in ${CMAKE_BINARY_DIR}/include/version.h @ONLY)
+add_executable(app main.c)
+target_include_directories(app PRIVATE ${CMAKE_BINARY_DIR}/include)

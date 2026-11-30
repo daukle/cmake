@@ -375,9 +375,11 @@ daukle.task{
                                          provision_cmake_program(context, spec, "ctest"), BUILD_DIR, spec.buildType)
     local tests = migrate_tests.of(listed, reply, root)
     local written = {}
-    for _, file in ipairs(spec.writtenFiles) do
-      local text = daukle.read(derived .. "/" .. BUILD_DIR .. "/" .. file.path)
-      written[#written + 1] = trace.plan_line(file.path, trace.parts_of(text, reply.build_root, root))
+    for _, files in ipairs({ spec.writtenFiles, spec.configuredFiles }) do
+      for _, file in ipairs(files) do
+        local text = daukle.read(derived .. "/" .. BUILD_DIR .. "/" .. file.path)
+        written[#written + 1] = trace.plan_line(file.path, trace.parts_of(text, reply.build_root, root))
+      end
     end
     local scanned = needs_a_trace(spec) and scanned_trace(reply, root, derived) or nil
     for _, line in ipairs(scanned ~= nil and fetched_lines(spec, scanned, reply, root, derived) or {}) do

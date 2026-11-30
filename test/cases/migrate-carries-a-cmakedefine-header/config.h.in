@@ -1,0 +1,6 @@
+#cmakedefine HAVE_FEATURE
+#cmakedefine HAVE_MISSING
+#cmakedefine LEVEL ${LEVEL}
+#cmakedefine01 USE_FAST
+#cmakedefine01 USE_SLOW
+#  cmakedefine HAVE_INDENTED

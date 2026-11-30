@@ -1,0 +1,1 @@
+"configuredFiles[1].path" may not climb out of the build directory, and "../x.h" does

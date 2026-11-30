@@ -409,15 +409,26 @@ local function manifest_text_of(parts)
   return parts
 end
 
-local function written_files_of(carried, writes)
+local function configured_entry(path, configured)
+  local entry = { path = path, template = configured.template.path, atOnly = configured.at_only or nil }
+  if values.count_of(configured.values) > 0 then entry.values = configured.values end
+  return entry
+end
+
+--- The carried files as the manifest's `writtenFiles` and `configuredFiles`, each sorted by path.
+local function carried_files_of(carried, writes)
   local paths = {}
   for path in pairs(carried) do paths[#paths + 1] = path end
   table.sort(paths)
-  local files = {}
-  for index, path in ipairs(paths) do
-    files[index] = { path = path, text = manifest_text_of(writes.written[path].parts) }
+  local written, configured = {}, {}
+  for _, path in ipairs(paths) do
+    if writes.written[path] ~= nil then
+      written[#written + 1] = { path = path, text = manifest_text_of(writes.written[path].parts) }
+    else
+      configured[#configured + 1] = configured_entry(path, writes.configured[path])
+    end
   end
-  return files
+  return written, configured
 end
 
 --- Records the written files of each build directory a fetched entry's `directory` includes, when every one of
@@ -455,8 +466,9 @@ local function translate(reply, root, configuration, root_text, cmake_version, w
   carry_directory_includes(fetched_entries, writes, carried)
   local config = { version = cmake_version, language = language,
                    minimumRequired = minimum_required_of(root_text), targets = targets }
-  local written = written_files_of(carried, writes)
+  local written, configured = carried_files_of(carried, writes)
   if #written > 0 then config.writtenFiles = written end
+  if #configured > 0 then config.configuredFiles = configured end
   for _, target in pairs(reply.targets) do
     if plan.is_dashboard_target(target) then config.dashboard = true end
   end

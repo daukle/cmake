@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(committed LANGUAGES C)
+execute_process(COMMAND git rev-parse --short HEAD OUTPUT_VARIABLE head ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
+set(BUILD_COMMIT "${head}")
+configure_file(commit.h.in ${CMAKE_BINARY_DIR}/include/commit.h @ONLY)
+add_executable(app main.c)
+target_include_directories(app PRIVATE ${CMAKE_BINARY_DIR}/include)

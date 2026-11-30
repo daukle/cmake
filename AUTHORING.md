@@ -51,6 +51,7 @@ version = "4.4"
 | `fetched` | none | third-party CMake projects the build fetches by `url` and `sha256` and builds with it; see Dependencies |
 | `tests` | none | a list of tests that `cmake:test` runs through ctest; see Tasks |
 | `writtenFiles` | none | files the build writes into its build directory when it configures; see below |
+| `configuredFiles` | none | files the build configures from a project template and its values, as `configure_file` does; see below |
 | `runTargets` | none | CMake targets that run an executable the build produces, each with a task; see Tasks |
 | `testArgs` | none | passed to ctest after its own flags, e.g. `["-R", "unit", "-j", "4"]` |
 | `targets` | none | a list of targets; see below. Declaring it moves every target key above onto each target |
@@ -227,6 +228,26 @@ every build directory. Each entry renders one `file(WRITE)`, its literal parts a
 so a text may hold any character; the project root is resolved first into an absolute path without
 `..`. The `path` may not climb out of the build, name the build root or end in `/`, and two entries
 may not write one path.
+
+`configuredFiles` lists files the generated build configures from a template in the project, as CMake's
+`configure_file` does, after the written files. Each entry is a `path` in the build directory, a `template`
+relative to the project, its `values` by name, and `atOnly`, which replaces only `@NAME@` and leaves `${NAME}` as
+it is, as `@ONLY` does:
+
+```toml
+  [[toolchains.cmake.configuredFiles]]
+  path     = "include/version.h"
+  template = "src/version.h.in"
+  values   = { APP_VERSION = "1.2.3", HAVE_THREADS = "1" }
+  atOnly   = true
+```
+
+Each entry renders one `block()` that sets each value and then calls `configure_file`, so a value reaches its own
+template and nothing else, and a name the template reads that `values` does not set takes what the generated
+build's own scope holds, `PROJECT_VERSION` among them. `#cmakedefine NAME` defines `NAME` when its value is true
+in CMake's sense, so `""` leaves it undefined. The file is configured again whenever its template or a value
+changes. The `path` follows the rules of a written file's, and a configured file and a written file may not
+share one; the `template` may not climb out of the project.
 
 ### Two CMake lines, and they are a behaviour boundary rather than old and new
 

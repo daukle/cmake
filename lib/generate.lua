@@ -86,6 +86,12 @@ local function written_file_line(file)
   return string.format('file(WRITE "${CMAKE_BINARY_DIR}/%s" %s)', file.path, table.concat(words, " "))
 end
 
+--- A configured file's value as one `set()` argument: quoted when it stands in quotes as written, else bracketed.
+local function value_word(value)
+  if values.escapes_a_quoted_argument(value) then return bracket_argument(value) end
+  return '"' .. value .. '"'
+end
+
 local function writes_the_project_root(files)
   for _, file in ipairs(files) do
     for _, part in ipairs(file.parts) do
@@ -230,6 +236,18 @@ local function render(spec)
                         PROJECT_ROOT_VARIABLE, spec.root))
     end
     for _, file in ipairs(spec.writtenFiles) do put(written_file_line(file)) end
+    put("")
+  end
+
+  --- @implNote one `block()` per file, so a value reaches its own template and no other file or target.
+  local function put_configured_files()
+    for _, file in ipairs(spec.configuredFiles) do
+      put("block()")
+      for _, value in ipairs(file.values) do put(string.format("  set(%s %s)", value.name, value_word(value.value))) end
+      put(string.format('  configure_file(%s "${CMAKE_BINARY_DIR}/%s"%s)', source_path(file.template), file.path,
+                        file.atOnly and " @ONLY" or ""))
+      put("endblock()")
+    end
     put("")
   end
 
@@ -445,6 +463,7 @@ local function render(spec)
   for _, language in ipairs(spec.languages) do put(compiler_report(language.cmake)) end
   put("")
   if #spec.writtenFiles > 0 then put_written_files() end
+  if #spec.configuredFiles > 0 then put_configured_files() end
 
   if spec.dashboard then
     put_dashboard()

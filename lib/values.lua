@@ -99,6 +99,15 @@ local function checked_build_path(path, key, plural, singular, advice)
   return path
 end
 
+--- A file in the build directory: a build path that names a file rather than a directory.
+local function checked_build_file(path, key)
+  checked_build_path(path, key, "paths", "path", "no file, so name one in it")
+  if string.match(path, "/$") ~= nil then
+    error(string.format('"%s" names "%s", a directory, and a file needs a file name', key, path), 0)
+  end
+  return path
+end
+
 local function is_build_table(value)
   if type(value) ~= "table" or type(value.build) ~= "string" then return false end
   for key in pairs(value) do
@@ -265,6 +274,7 @@ return {
   cmake_text_list = cmake_text_list,
   path_list = path_list,
   checked_build_path = checked_build_path,
+  checked_build_file = checked_build_file,
   names_the_build_root = names_the_build_root,
   is_build_table = is_build_table,
   count_of = count_of,

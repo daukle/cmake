@@ -1,0 +1,1 @@
+"configuredFiles[1].template" may not climb out of the project, and "../x.h.in" does

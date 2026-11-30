@@ -16,11 +16,6 @@ local function blocker(construct, where, why, surface)
   return { construct = construct, where = where, why = why, surface = surface }
 end
 
-local function configured_why(what, configured)
-  return string.format('%s, and "%s" is written by configure_file from "%s", whose values the migration'
-                       .. ' does not carry yet', what, configured.path, configured.template)
-end
-
 --- @implNote the read's build directory lies below the project, under `build/`, so a file a
 --- configure wrote there is project-relative and would otherwise be carried as a source.
 local function is_build_output(relative)
@@ -67,9 +62,11 @@ local function source_blocker(target, source, where, reply, root, writes)
   local in_build = plan.build_relative(source.path, reply.source_root, reply.build_root)
   local configured = in_build ~= nil and writes.configured[in_build] or nil
   if configured ~= nil then
-    return blocker(target.name, configured.where,
-                   configured_why(string.format('compiles "%s"', source.path),
-                                  { path = in_build, template = configured.template }), LOGIC_ROW)
+    local why = configured.refused or string.format('is written by configure_file from "%s", and a daukle/cmake'
+                                                    .. ' target compiles only files of the project',
+                                                    configured.template.path)
+    return blocker(target.name, configured.where, string.format('compiles "%s", and "%s" %s', source.path, in_build,
+                   why), LOGIC_ROW)
   elseif source.isGenerated then
     return blocker(target.name, where, string.format('compiles the generated source "%s"',
                    relative or source.path), LOGIC_ROW)
@@ -108,10 +105,6 @@ end
 local function build_include_blocker(target, where, what, directory, writes, named_where)
   local state = trace.directory_state(writes, directory)
   if state.carried ~= nil then return nil end
-  if state.configured ~= nil then
-    return blocker(target.name, named_where or state.configured.where, configured_why(what, state.configured),
-                   LOGIC_ROW)
-  end
   if state.blocked ~= nil then
     return blocker(target.name, named_where or state.blocked.where, string.format('%s, and "%s" %s', what,
                    state.blocked.path, state.blocked.why), LOGIC_ROW)
@@ -483,6 +476,10 @@ local function of(reply, root, translated, writes, run_targets, fetched)
   end
   directory_include_blockers(fetched, writes, out)
   initialising_variable_blockers(writes, out)
+  for _, configured in ipairs(writes.configured_outside or {}) do
+    out[#out + 1] = blocker("configure_file", configured.where, string.format('writes "%s" outside the build, where'
+                            .. ' no build regenerates it', configured.path), LOGIC_ROW)
+  end
   return out
 end
 

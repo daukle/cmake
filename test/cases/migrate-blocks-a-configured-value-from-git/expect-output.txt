@@ -1,0 +1,1 @@
+whose value BUILD_COMMIT comes from running git, at CMakeLists.txt:3

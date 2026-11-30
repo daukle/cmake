@@ -4,6 +4,7 @@ local migrate_tests = daukle.require("lib/migrate_tests")
 local trace = daukle.require("lib/trace")
 local migrate_run_targets = daukle.require("lib/migrate_run_targets")
 local migrate_fetched = daukle.require("lib/migrate_fetched")
+local migrate_configured = daukle.require("lib/migrate_configured")
 
 local READ_DIR = "migrate-read"
 local CMAKE_VERSION = "4.4"
@@ -101,6 +102,10 @@ local function writes_of(context, reply, root, read_dir_in_project)
   local writes = trace.scan(traced, { project = root, build = reply.build_root, read_dir = read_dir_in_project,
                                       read_source = read_source })
   writes.listings = trace.listings_of(read_dir_in_project, build_include_directories(reply))
+  migrate_configured.solve_all(writes, {
+    source = function(relative) return plan.read_if_present(within(context.dir, relative)) end,
+    built = function(relative) return plan.read_if_present(read_dir_in_project .. "/" .. relative) end,
+  }, { root, reply.build_root })
   return writes
 end
 
@@ -139,11 +144,14 @@ local function read(context, provision)
 end
 
 --- The plan's line for each file the translation carries, read back from what the configure wrote.
-local function written_lines(read, written_files)
+--- @param carried the lists of files the translation carries, each entry naming its `path`
+local function written_lines(read, carried)
   local lines = {}
-  for _, file in ipairs(written_files or {}) do
-    local text = daukle.read(read.read_dir .. "/" .. file.path)
-    lines[#lines + 1] = trace.plan_line(file.path, trace.parts_of(text, read.reply.build_root, read.root))
+  for _, files in ipairs(carried) do
+    for _, file in ipairs(files) do
+      local text = daukle.read(read.read_dir .. "/" .. file.path)
+      lines[#lines + 1] = trace.plan_line(file.path, trace.parts_of(text, read.reply.build_root, read.root))
+    end
   end
   return lines
 end
@@ -156,8 +164,8 @@ local function fetched_lines(read)
 end
 
 --- Writes the old side of the proof's plan, once the translation has said which files it carries.
-local function write_plan(read, written_files)
-  local written = written_lines(read, written_files)
+local function write_plan(read, written_files, configured_files)
+  local written = written_lines(read, { written_files or {}, configured_files or {} })
   for _, line in ipairs(fetched_lines(read)) do written[#written + 1] = line end
   daukle.write{ path = READ_DIR .. "/" .. plan.FILE,
                 text = plan.text(read.reply, read.root, plan_lines(read.tests), written,

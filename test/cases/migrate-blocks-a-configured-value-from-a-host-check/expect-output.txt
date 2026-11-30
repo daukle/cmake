@@ -1,0 +1,1 @@
+whose value HAVE_STDIO_H comes from a host check, at CMakeLists.txt:4

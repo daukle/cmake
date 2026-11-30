@@ -1,0 +1,1 @@
+"include/joined.h" is written by configure_file from "joined.h.in", whose values the migration cannot solve from the file it wrote: line 1 reads as more than one set of values

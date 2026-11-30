@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(checked LANGUAGES C)
+include(CheckIncludeFile)
+check_include_file(stdio.h HAVE_STDIO_H)
+configure_file(config.h.in ${CMAKE_BINARY_DIR}/config/config.h)
+add_executable(app main.c)
+target_include_directories(app PRIVATE ${CMAKE_BINARY_DIR}/config)

@@ -35,8 +35,8 @@ local KNOWN_KEYS = {
   dependencies = true, compiler = true, targets = true, default = true, systemLinks = true,
   libraryType = true, extensions = true, outputName = true, visibility = true, inlinesHidden = true,
   tests = true, testArgs = true,
-  findPackages = true, minimumRequired = true, dashboard = true, writtenFiles = true, runTargets = true,
-  fetched = true, unityBuild = true, unityBatchSize = true, unitySkipped = true,
+  findPackages = true, minimumRequired = true, dashboard = true, writtenFiles = true, configuredFiles = true,
+  runTargets = true, fetched = true, unityBuild = true, unityBatchSize = true, unitySkipped = true,
 }
 
 --- A library target's `libraryType`, as the `add_library` keyword it renders. Without one the

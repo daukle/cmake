@@ -18,12 +18,13 @@ end
 --- configure loaded from the project itself, and the preset files beside the root one.
 --- @implNote an input under build/ is a file the read's own configure wrote or fetched, never the
 --- project's, and core refuses an owned path at or below build/daukle.
-local function paths(context, reply, root)
+--- @param kept project-relative files the manifest still reads, such as a configured file's template
+local function paths(context, reply, root, kept)
   local owned, seen = {}, {}
   for _, input in ipairs(reply.cmake_inputs or {}) do
     if not input.isExternal and not input.isCMake and not input.isGenerated then
       local relative = plan.project_relative(input.path, reply.source_root, root)
-      if relative ~= nil and relative ~= "build" and string.sub(relative, 1, 6) ~= "build/" then
+      if relative ~= nil and relative ~= "build" and string.sub(relative, 1, 6) ~= "build/" and not kept[relative] then
         local path = within(context.dir, relative)
         if not seen[path] then
           seen[path] = true

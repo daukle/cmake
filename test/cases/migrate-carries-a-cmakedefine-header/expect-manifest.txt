@@ -1,0 +1,10 @@
+path = "config/config.h"
+template = "config.h.in"
+!atOnly
+
+HAVE_FEATURE = "1"
+HAVE_MISSING = ""
+HAVE_INDENTED = ""
+LEVEL = "3"
+USE_FAST = "1"
+USE_SLOW = ""

@@ -1,0 +1,1 @@
+CMakeLists.txt:3: configure_file: writes "version.h" outside the build, where no build regenerates it
