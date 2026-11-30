@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(relocated LANGUAGES CXX)
+set(CMAKE_UNITY_BUILD_RELOCATABLE ON)
+add_library(core STATIC one.cpp two.cpp)
+set_target_properties(core PROPERTIES UNITY_BUILD ON UNITY_BUILD_RELOCATABLE ON UNITY_BUILD_FILENAME_PREFIX batch_)
+add_executable(app main.cpp)
+target_link_libraries(app PRIVATE core)

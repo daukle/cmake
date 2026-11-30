@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(modified LANGUAGES C)
+enable_testing()
+add_executable(app main.c)
+add_test(NAME greets COMMAND app)
+set_tests_properties(greets PROPERTIES ENVIRONMENT_MODIFICATION "GREETING=set:hello")
