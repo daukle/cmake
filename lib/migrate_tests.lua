@@ -135,6 +135,13 @@ local function holds_a_path_into(value, reply, root)
   return false
 end
 
+--- Whether a value holds the project root's text anywhere, as core's own check of a generated file finds it.
+--- @implNote core refuses such a file whether or not the text is a path, as `/app` inside `/opt/app/bin` is not.
+local function names_the_project_root(value, root)
+  local folded = string.lower((string.gsub(value, "\\", "/")))
+  return string.find(folded, string.lower(plan.normalised(root)), 1, true) ~= nil
+end
+
 --- Why one `ENVIRONMENT` assignment cannot be carried, else nil.
 --- @implNote a path into the project or the read's build would be carried as the literal path of the migration's
 --- own read, as a test argument into the old build would be, so it blocks.
@@ -149,6 +156,9 @@ local function environment_why(assignment, name, value, seen, reply, root)
   elseif holds_a_path_into(value, reply, root) then
     return string.format('sets %s in ENVIRONMENT to a path in the project or its build, "%s", which daukle/cmake'
                          .. ' does not carry', name, value)
+  elseif names_the_project_root(value, root) then
+    return string.format('sets %s in ENVIRONMENT to "%s", which holds the text of the project root, and daukle'
+                         .. ' refuses a generated file that names it', name, value)
   end
   return nil
 end
