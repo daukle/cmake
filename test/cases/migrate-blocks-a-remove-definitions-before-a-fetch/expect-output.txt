@@ -1,0 +1,1 @@
+the fetch of dep inherits remove_definitions() from CMakeLists.txt:12, which daukle/cmake does not carry

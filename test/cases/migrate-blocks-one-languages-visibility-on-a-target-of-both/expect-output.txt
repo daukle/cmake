@@ -1,0 +1,1 @@
+core: compiles C without a C_VISIBILITY_PRESET while it sets CXX_VISIBILITY_PRESET

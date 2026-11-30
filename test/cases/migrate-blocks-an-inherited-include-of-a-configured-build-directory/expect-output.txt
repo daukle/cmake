@@ -1,0 +1,1 @@
+deps/CMakeLists.txt:3: dep: inherits the include of the build directory "gen" from deps/CMakeLists.txt:3, and "gen/gen.h" is written by configure_file

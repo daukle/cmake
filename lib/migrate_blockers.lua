@@ -92,16 +92,17 @@ local function source_blockers(target, where, reply, root, writes, out)
 end
 
 --- What blocks an include directory in the read's build, or nil when the translation carries it.
-local function build_include_blocker(target, where, include, directory, writes)
+--- @param named_where where every reason is reported, else nil to report the call that wrote the file
+local function build_include_blocker(target, where, what, directory, writes, named_where)
   local state = trace.directory_state(writes, directory)
   if state.carried ~= nil then return nil end
-  local what = string.format('includes "%s"', include.path)
   if state.configured ~= nil then
-    return blocker(target.name, state.configured.where, configured_why(what, state.configured), LOGIC_ROW)
+    return blocker(target.name, named_where or state.configured.where, configured_why(what, state.configured),
+                   LOGIC_ROW)
   end
   if state.blocked ~= nil then
-    return blocker(target.name, state.blocked.where, string.format('%s, and "%s" %s', what, state.blocked.path,
-                   state.blocked.why), LOGIC_ROW)
+    return blocker(target.name, named_where or state.blocked.where, string.format('%s, and "%s" %s', what,
+                   state.blocked.path, state.blocked.why), LOGIC_ROW)
   end
   if state.unknown ~= nil then
     return blocker(target.name, where, string.format('%s, a directory of the build holding "%s", which the'
@@ -118,7 +119,8 @@ local function include_blockers(target, where, reply, root, writes, out)
       local relative = plan.project_relative(include.path, reply.source_root, root)
       if directory ~= nil then
         if not is_a_carried_fetch_directory(directory, writes) then
-          out[#out + 1] = build_include_blocker(target, where, include, directory, writes)
+          out[#out + 1] = build_include_blocker(target, where, string.format('includes "%s"', include.path),
+                                                directory, writes)
         end
       elseif relative == nil or is_build_output(relative) then
         out[#out + 1] = blocker(target.name, where, string.format('includes "%s", outside the project',
@@ -280,6 +282,69 @@ local function utility_blocker(target, where, run_targets)
   return blocker(target.name, refused.where, UTILITY_WHY .. ", and it " .. refused.why, LOGIC_ROW)
 end
 
+--- What blocks a target's visibility properties: a preset daukle/cmake does not write, or two that differ.
+local LANGUAGE_PRESETS = { C = "C_VISIBILITY_PRESET", CXX = "CXX_VISIBILITY_PRESET" }
+
+--- @implNote a manifest's `visibility` sets the preset of every language the project has, so a target that leaves
+--- out the preset of a language it compiles would gain flags for it.
+local function unset_language_blockers(target, properties, set, out)
+  for _, group in ipairs(target.compileGroups or {}) do
+    local name = LANGUAGE_PRESETS[group.language or ""]
+    if name ~= nil and properties[name] == nil then
+      out[#out + 1] = blocker(target.name, set.where, string.format("compiles %s without a %s while it sets %s,"
+                              .. " and a daukle/cmake target's visibility is every language's", group.language,
+                              name, set.name), REQUIREMENTS_ROW)
+      return
+    end
+  end
+end
+
+local function visibility_blockers(target, writes, out)
+  local properties = (writes.target_properties or {})[target.name] or {}
+  local seen = nil
+  for _, name in ipairs({ "C_VISIBILITY_PRESET", "CXX_VISIBILITY_PRESET" }) do
+    local property = properties[name]
+    if property ~= nil and not values.VISIBILITY_PRESETS[property.value] then
+      out[#out + 1] = blocker(target.name, property.where, string.format('sets %s to "%s", which is not a preset'
+                              .. ' daukle/cmake writes', name, property.value), REQUIREMENTS_ROW)
+    elseif property ~= nil and seen ~= nil and seen.value ~= property.value then
+      out[#out + 1] = blocker(target.name, property.where, string.format('sets %s to "%s" and %s to "%s", and a'
+                              .. ' daukle/cmake target has one visibility', seen.name, seen.value, name,
+                              property.value), REQUIREMENTS_ROW)
+    elseif property ~= nil then
+      seen = seen or { name = name, value = property.value, where = property.where }
+    end
+  end
+  if seen ~= nil then unset_language_blockers(target, properties, seen, out) end
+end
+
+--- @implNote the translation names the file by `outputName` alone and lets CMake add the platform's own prefix
+--- and suffix, which a target's `PREFIX` or `SUFFIX` replaces differently per platform.
+local function affix_blockers(target, writes, out)
+  local properties = (writes.target_properties or {})[target.name] or {}
+  for _, name in ipairs({ "PREFIX", "SUFFIX" }) do
+    if properties[name] ~= nil then
+      out[#out + 1] = blocker(target.name, properties[name].where, string.format("sets %s, which daukle/cmake does"
+                              .. " not carry", name), TARGETS_ROW)
+    end
+  end
+end
+
+local VISIBILITY_VARIABLES = { CMAKE_C_VISIBILITY_PRESET = true, CMAKE_CXX_VISIBILITY_PRESET = true,
+                               CMAKE_VISIBILITY_INLINES_HIDDEN = true }
+
+--- @implNote such a variable initialises the property of every target declared after it in its scope, which the
+--- translation does not follow; a target's own property it does.
+local function visibility_variable_blockers(writes, out)
+  for _, set in ipairs(writes.fetch ~= nil and writes.fetch.sets or {}) do
+    if VISIBILITY_VARIABLES[set.args[1]] then
+      out[#out + 1] = blocker("set(" .. set.args[1] .. ")", set.where, "gives the targets declared after it a"
+                              .. " visibility, which daukle/cmake carries only from a target's own property",
+                              REQUIREMENTS_ROW)
+    end
+  end
+end
+
 local function target_blockers(target, reply, root, translated_entry, writes, run_targets, fetched, out)
   local where = where_of(target, reply, root)
   if plan.is_dashboard_target(target) then return end
@@ -293,6 +358,8 @@ local function target_blockers(target, reply, root, translated_entry, writes, ru
     return
   end
   source_blockers(target, where, reply, root, writes, out)
+  visibility_blockers(target, writes, out)
+  affix_blockers(target, writes, out)
   include_blockers(target, where, reply, root, writes, out)
   imported_link_blockers(target, where, reply, out)
   added_dependency_blockers(target, where, reply, out)
@@ -303,6 +370,21 @@ local function target_blockers(target, reply, root, translated_entry, writes, ru
   if translated_entry ~= nil then
     escaped_values_blockers(translated_entry, where, out)
     language_wide_flag_blockers(translated_entry, where, out)
+  end
+end
+
+--- What blocks a build directory a fetched entry's `directory` includes, as a target's include of it would block.
+local function directory_include_blockers(fetched, writes, out)
+  for _, key in ipairs(fetched.order) do
+    local entry = fetched.carried[key] or {}
+    for _, include in ipairs(entry.directory ~= nil and entry.directory.includes or {}) do
+      if type(include) == "table" and not is_a_carried_fetch_directory(include.build, writes) then
+        local where = fetched.include_wheres[key][include.build]
+        out[#out + 1] = build_include_blocker({ name = entry.name }, where,
+                                              string.format('inherits the include of the build directory "%s" from %s',
+                                                            include.build, where), include.build, writes, where)
+      end
+    end
   end
 end
 
@@ -323,6 +405,8 @@ local function of(reply, root, translated, writes, run_targets, fetched)
   for _, name in ipairs(names) do
     target_blockers(reply.targets[name], reply, root, entries[name], writes, run_targets, fetched, out)
   end
+  directory_include_blockers(fetched, writes, out)
+  visibility_variable_blockers(writes, out)
   return out
 end
 

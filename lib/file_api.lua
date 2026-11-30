@@ -1,4 +1,4 @@
-local QUERIES = { "codemodel-v2", "cache-v2", "cmakeFiles-v1" }
+local QUERIES = { "codemodel-v2", "cache-v2", "cmakeFiles-v1", "toolchains-v1" }
 
 --- @param build_dir relative to the derived directory, where `daukle.write` writes
 local function write_query(build_dir)
@@ -41,11 +41,23 @@ local function cache_of(reply_dir, file)
   return values, entries
 end
 
+--- Every compiler's own include directories, as the toolchains reply gives them.
+local function implicit_includes_of(reply_dir, index)
+  local toolchains = index.reply["toolchains-v1"]
+  local directories = {}
+  if toolchains == nil or toolchains.jsonFile == nil then return directories end
+  for _, toolchain in ipairs(read_json(reply_dir, toolchains.jsonFile).toolchains or {}) do
+    local implicit = toolchain.compiler ~= nil and toolchain.compiler.implicit or {}
+    for _, directory in ipairs(implicit.includeDirectories or {}) do directories[#directories + 1] = directory end
+  end
+  return directories
+end
+
 --- The model a configure of `build_dir` left, for one configuration.
 --- @param build_dir relative to the project root, where `daukle.read` and `daukle.list` look
 --- @return { targets = { [name] = target }, abstract = { [name] = target }, cache = { [name] = value },
 ---           cache_entries = list, directories = list, cmake_inputs = list, source_root = string,
----           build_root = string, configuration = string }
+---           build_root = string, configuration = string, implicit_includes = list }
 local function read_reply(build_dir, configuration_name)
   local reply_dir = build_dir .. "/.cmake/api/v1/reply"
   local index = read_json(reply_dir, latest_index(reply_dir))
@@ -56,7 +68,7 @@ local function read_reply(build_dir, configuration_name)
   local reply = { targets = {}, abstract = {}, source_root = codemodel.paths.source,
                   build_root = codemodel.paths.build, cache = cache, cache_entries = cache_entries,
                   directories = configuration.directories or {}, cmake_inputs = inputs,
-                  configuration = configuration.name }
+                  configuration = configuration.name, implicit_includes = implicit_includes_of(reply_dir, index) }
   for _, entry in ipairs(configuration.targets) do
     reply.targets[entry.name] = read_json(reply_dir, entry.jsonFile)
   end

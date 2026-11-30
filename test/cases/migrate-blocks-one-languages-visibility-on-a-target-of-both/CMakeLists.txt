@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(halfhidden LANGUAGES C CXX)
+add_library(core STATIC core.c wrap.cpp)
+set_target_properties(core PROPERTIES CXX_VISIBILITY_PRESET hidden)
+add_executable(app main.c)
+target_link_libraries(app PRIVATE core)

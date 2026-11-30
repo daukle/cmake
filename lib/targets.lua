@@ -33,7 +33,8 @@ local KNOWN_KEYS = {
   version = true, language = true, kind = true, sources = true, standard = true,
   buildType = true, generator = true, configureArgs = true, buildArgs = true, runArgs = true,
   dependencies = true, compiler = true, targets = true, default = true, systemLinks = true,
-  libraryType = true, extensions = true, outputName = true, tests = true, testArgs = true,
+  libraryType = true, extensions = true, outputName = true, visibility = true, inlinesHidden = true,
+  tests = true, testArgs = true,
   findPackages = true, minimumRequired = true, dashboard = true, writtenFiles = true, runTargets = true,
   fetched = true,
 }
@@ -50,7 +51,8 @@ local LIBRARY_KEYWORDS = {
      could ask for different generators. ]]
 local TARGET_KEYS = {
   name = true, kind = true, sources = true, standard = true, systemLinks = true,
-  libraryType = true, extensions = true, outputName = true, languageCompileOptions = true,
+  libraryType = true, extensions = true, outputName = true, languageCompileOptions = true, visibility = true,
+  inlinesHidden = true,
 }
 
 --- What reaches a target's consumers, each with the private key that does not.
@@ -62,7 +64,7 @@ local PRIVATE_KEY_OF = {}
 --- no manifest line: it builds nothing, so only what reaches its consumers can describe it.
 local REPLACEMENT_ON_AN_INTERFACE_LIBRARY = {
   sources = false, standard = false, systemLinks = false, extensions = false, outputName = false,
-  languageCompileOptions = false,
+  languageCompileOptions = false, visibility = false, inlinesHidden = false,
 }
 
 for _, family in ipairs(REQUIREMENT_FAMILIES) do
@@ -222,7 +224,7 @@ local function refuse_a_known_name_as_a_system_library(target, key, declared, pa
   end
 end
 
-local function checked_extensions(value, at)
+local function checked_boolean(value, at)
   if value ~= nil and type(value) ~= "boolean" then
     error(string.format('"%s" must be true or false, not a %s', at, type(value)), 0)
   end
@@ -260,7 +262,7 @@ local function standard_of(value, at, languages)
 end
 
 local function extensions_of(value, at, languages)
-  return per_language(value, at, languages, checked_extensions, "{ c = false }")
+  return per_language(value, at, languages, checked_boolean, "{ c = false }")
 end
 
 --- @implNote an option lands inside `$<$<COMPILE_LANGUAGE:C>:...>`, which ">" would end.
@@ -287,6 +289,14 @@ local function language_compile_options_of(value, at, languages)
                         .. ' them in "compileOptions"', at, LANGUAGE_NAMES[languages[1]]), 0)
   end
   return language_table(value, at, language_option_list)
+end
+
+local function checked_visibility(value, at)
+  if value ~= nil and not values.VISIBILITY_PRESETS[value] then
+    error(string.format('"%s" must be "default", "hidden", "protected" or "internal", not "%s"', at,
+                        tostring(value)), 0)
+  end
+  return value
 end
 
 --- @implNote the name of the file CMake writes, and `cmake:run` starts it by that name, so only a
@@ -334,6 +344,8 @@ local function targets_of(config, languages, project_target, package_names)
       standard = standard_of(config.standard, "standard", languages),
       extensions = extensions_of(config.extensions, "extensions", languages),
       outputName = checked_output_name(config.outputName, "outputName"),
+      visibility = checked_visibility(config.visibility, "visibility"),
+      inlinesHidden = checked_boolean(config.inlinesHidden, "inlinesHidden"),
       systemLinks = values.system_library_list(config.systemLinks, "systemLinks") or {},
     }
     for _, family in ipairs(REQUIREMENT_FAMILIES) do
@@ -407,6 +419,8 @@ local function targets_of(config, languages, project_target, package_names)
       languageCompileOptions = language_compile_options_of(entry.languageCompileOptions,
                                                            at .. ".languageCompileOptions", languages),
       outputName = checked_output_name(entry.outputName, at .. ".outputName"),
+      visibility = checked_visibility(entry.visibility, at .. ".visibility"),
+      inlinesHidden = checked_boolean(entry.inlinesHidden, at .. ".inlinesHidden"),
       systemLinks = values.system_library_list(entry.systemLinks, at .. ".systemLinks") or {},
     }
     for _, family in ipairs(REQUIREMENT_FAMILIES) do

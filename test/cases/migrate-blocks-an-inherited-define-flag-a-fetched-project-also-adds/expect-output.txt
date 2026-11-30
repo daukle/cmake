@@ -1,0 +1,1 @@
+the fetch of dep inherits the define flag

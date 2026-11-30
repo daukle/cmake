@@ -177,10 +177,26 @@ local function configure(context, spec, extra)
   daukle.exec(cmake, append(append(argv, extra), spec.configureArgs))
 end
 
+local TRACE = BUILD_DIR .. "/" .. trace.FILE
+
+--- @implNote traced only when the manifest declares a run target, whose command the file API does not name,
+--- or a fetched project, whose written files only the trace names; every other plan reads nothing from a trace.
+local function needs_a_trace(spec)
+  return #spec.runTargets > 0 or #spec.fetched > 0
+end
+
+--- @implNote `cmake:configure` writes the trace `cmake:plan` reads, not the plan's own configure, because a fetched
+--- project may write a file only when it is missing or differs, as abseil's `options-pinned.h` is: a configure
+--- that runs again skips the call, and the trace would no longer name the file. Where the build directory is
+--- reused, as a second `daukle migrate` reuses it, the file goes unnamed on the new side only, so the proof fails
+--- and never passes on it.
 daukle.task{
   name = "cmake:configure",
   run = function(context)
-    configure(context, manifest.read(context))
+    local spec = manifest.read(context)
+    if not needs_a_trace(spec) then return configure(context, spec) end
+    daukle.write{ path = TRACE, text = "" }
+    configure(context, spec, { "--trace-expand", "--trace-format=json-v1", "--trace-redirect=" .. TRACE })
   end,
 }
 
@@ -321,14 +337,6 @@ if not a_target_owns_the_test_task then
   }))
 end
 
-local TRACE = BUILD_DIR .. "/" .. trace.FILE
-
---- @implNote traced only when the manifest declares a run target, whose command the file API does not name,
---- or a fetched project, whose written files only the trace names; every other plan reads nothing from a trace.
-local function needs_a_trace(spec)
-  return #spec.runTargets > 0 or #spec.fetched > 0
-end
-
 local function scanned_trace(reply, root, derived)
   return trace.scan(daukle.read(derived .. "/" .. TRACE),
                     { project = root, build = reply.build_root, read_dir = derived .. "/" .. BUILD_DIR,
@@ -359,8 +367,7 @@ daukle.task{
   run = function(context)
     local spec = manifest.read(context)
     file_api.write_query(BUILD_DIR)
-    configure(context, spec, needs_a_trace(spec)
-              and { "--trace-expand", "--trace-format=json-v1", "--trace-redirect=" .. TRACE } or nil)
+    configure(context, spec)
     local derived = "build/daukle/" .. (context.instance or context.toolchain.name)
     local reply = file_api.read_reply(derived .. "/" .. BUILD_DIR, spec.buildType)
     local root = reply.source_root .. "/" .. context.root

@@ -1,0 +1,7 @@
+name = "core"
+visibility = "hidden"
+inlinesHidden = true
+
+name = "app"
+!visibility
+!inlinesHidden
