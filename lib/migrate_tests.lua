@@ -111,11 +111,26 @@ local function name_lists_of(test, blockers)
   return lists
 end
 
+--- Whether a folded text holds a root as a whole path: after its start or a separator of words or of a list,
+--- and before its end or a `/`.
+--- @implNote a short root such as `/app` would otherwise be found in `/opt/app/bin`, `/application` or `/app2`.
+local function holds_a_root(folded, root)
+  local from = 1
+  while true do
+    local at, stop = string.find(folded, root, from, true)
+    if at == nil then return false end
+    local starts = at == 1 or string.find(string.sub(folded, at - 1, at - 1), "[=:; ]") ~= nil
+    local ends = stop == #folded or string.sub(folded, stop + 1, stop + 1) == "/"
+    if starts and ends then return true end
+    from = at + 1
+  end
+end
+
 --- Whether a value holds an absolute path below the project or the read's build, in any spelling CMake writes.
 local function holds_a_path_into(value, reply, root)
   local folded = string.lower((string.gsub(value, "\\", "/")))
   for _, base in ipairs({ reply.build_root, root }) do
-    if string.find(folded, string.lower(plan.normalised(base)), 1, true) ~= nil then return true end
+    if holds_a_root(folded, string.lower(plan.normalised(base))) then return true end
   end
   return false
 end
