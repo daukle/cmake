@@ -493,7 +493,9 @@ A test's `name` holds letters, digits, `.`, `_` and `-`, and two tests may not s
 may also set `workingDirectory` (a directory in the project, or `{ build = "tests" }` for a
 directory of the build, which the generated build creates; ctest's default is the build
 directory), `labels` (words that `testArgs = ["-L", "fast"]` selects by), `timeout` (whole
-seconds) and `willFail` (the test passes when the program fails). A target
+seconds), `willFail` (the test passes when the program fails) and `environment`, a table of variables the
+program runs with, such as `environment = { MODE = "fast" }`, rendered as ctest's `ENVIRONMENT`; a value may not
+hold `;` or another CMake metacharacter. A target
 called `test` already owns the task `cmake:test`, so a project with one keeps it and gets no test
 task, and declaring `tests` beside it is refused until the target is renamed.
 

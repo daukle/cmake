@@ -207,6 +207,11 @@ local function render(spec)
         properties[#properties + 1] = string.format('%s "%s"', list.property, table.concat(names, ";"))
       end
     end
+    if #test.environment > 0 then
+      local assignments = {}
+      for index, variable in ipairs(test.environment) do assignments[index] = variable.name .. "=" .. variable.value end
+      properties[#properties + 1] = string.format('ENVIRONMENT "%s"', table.concat(assignments, ";"))
+    end
     if #properties > 0 then
       put(string.format("set_tests_properties(%s PROPERTIES %s)", test.name,
                         table.concat(properties, " ")))

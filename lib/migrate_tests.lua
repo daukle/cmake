@@ -10,7 +10,8 @@ local NAME_LIST_PROPERTIES = {
   { property = "FIXTURES_CLEANUP", key = "fixturesCleanup" },
 }
 
-local CARRIED_PROPERTIES = { WORKING_DIRECTORY = true, LABELS = true, TIMEOUT = true, WILL_FAIL = true }
+local CARRIED_PROPERTIES = { WORKING_DIRECTORY = true, LABELS = true, TIMEOUT = true, WILL_FAIL = true,
+                             ENVIRONMENT = true }
 for _, list in ipairs(NAME_LIST_PROPERTIES) do CARRIED_PROPERTIES[list.property] = true end
 
 --- ctest's own description of every test a configured build declares.
@@ -110,6 +111,32 @@ local function name_lists_of(test, blockers)
   return lists
 end
 
+--- A test's `ENVIRONMENT` as `{ name, value }` pairs sorted by name, and a blocker for an assignment
+--- `daukle/cmake` cannot write.
+local function environment_of(test, blockers)
+  local variables, seen = {}, {}
+  for _, assignment in ipairs(list_of(test, "ENVIRONMENT")) do
+    local name, value = string.match(assignment, "^([%a_][%w_]*)=(.*)$")
+    local why = nil
+    if name == nil then
+      why = string.format('sets ENVIRONMENT to "%s", which is not a NAME=value daukle/cmake writes', assignment)
+    elseif seen[name] then
+      why = string.format("sets %s twice in ENVIRONMENT, and daukle/cmake gives a test each variable once", name)
+    elseif values.escapes_cmake(value) then
+      why = string.format('sets %s to "%s" in ENVIRONMENT, which holds a character daukle/cmake refuses in a'
+                          .. ' generated file', name, value)
+    end
+    if why ~= nil then
+      blockers[#blockers + 1] = blocker(test, why)
+    else
+      seen[name] = true
+      variables[#variables + 1] = { name = name, value = value }
+    end
+  end
+  table.sort(variables, function(left, right) return left.name < right.name end)
+  return variables
+end
+
 local function refused_in_path(text, refuse)
   if not values.escapes_cmake(text) then return false end
   refuse('passes "' .. text .. '", which holds a character daukle/cmake refuses in a generated file')
@@ -163,7 +190,8 @@ local function test_entry(test, reply, root, blockers)
   local will_fail = property_of(test, "WILL_FAIL")
   local entry = { name = test.name, target = target, args = args, workingDirectory = directory,
                   labels = list_of(test, "LABELS"), timeout = timeout,
-                  willFail = will_fail == true or will_fail == "ON" or will_fail == "TRUE" or will_fail == "1" }
+                  willFail = will_fail == true or will_fail == "ON" or will_fail == "TRUE" or will_fail == "1",
+                  environment = environment_of(test, blockers) }
   for key, names in pairs(name_lists_of(test, blockers)) do entry[key] = names end
   return entry
 end
@@ -207,7 +235,9 @@ local function plan_line(test)
   for _, list in ipairs(NAME_LIST_PROPERTIES) do
     line = line .. " " .. list.key .. "=" .. table.concat(test[list.key], ";")
   end
-  return line
+  local assignments = {}
+  for index, variable in ipairs(test.environment) do assignments[index] = variable.name .. "=" .. variable.value end
+  return line .. " environment=" .. table.concat(assignments, ";")
 end
 
 --- The `tests` entries of the manifest, leaving out every property at its default.
@@ -224,6 +254,10 @@ local function manifest_entries(tests)
     }
     for _, list in ipairs(NAME_LIST_PROPERTIES) do
       if #test[list.key] > 0 then entries[#entries][list.key] = test[list.key] end
+    end
+    if #test.environment > 0 then
+      entries[#entries].environment = {}
+      for _, variable in ipairs(test.environment) do entries[#entries].environment[variable.name] = variable.value end
     end
   end
   return entries
