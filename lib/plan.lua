@@ -315,7 +315,7 @@ local function project_relative(path, base, project_root)
 end
 
 return { FILE = FILE, text = text, is_absolute = is_absolute, normalised = normalised,
-         project_relative = project_relative,
+         project_relative = project_relative, absolute = absolute,
          build_relative = build_relative, read_if_present = read_if_present, fetched_place_of = fetched_place_of, fetched_name_of = fetched_name_of,
          name_of_id = name_of_id, is_project_interface = is_project_interface, is_listed = is_listed,
          dependency_names = dependency_names, flattened_links = flattened_links,

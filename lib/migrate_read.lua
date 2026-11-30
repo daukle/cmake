@@ -125,9 +125,12 @@ local function read(context, provision)
   local reply = file_api.read_reply(read_dir_in_project, BUILD_TYPE)
   local root = instance_root_of(reply)
   local writes = writes_of(context, reply, root, read_dir_in_project)
+  local implicit_includes = {}
+  for _, directory in ipairs(reply.implicit_includes) do implicit_includes[plan.normalised(directory)] = true end
   local fetched = migrate_fetched.of(writes.fetch, {
     cmake = cmake, derived = derived_of(context), read_dir = read_dir_in_project, build = plan.normalised(reply.build_root),
-    run_root = plan.normalised(reply.source_root .. "/" .. climb_of(context.dir)), project = plan.normalised(root) })
+    run_root = plan.normalised(reply.source_root .. "/" .. climb_of(context.dir)), project = plan.normalised(root),
+    implicit_includes = implicit_includes })
   writes.carried_fetches = migrate_fetched.carried_names(fetched)
   local listed = tests_of(cmake, provision(context, CMAKE_VERSION, "ctest"), READ_DIR, BUILD_TYPE)
   local tests, test_blockers = migrate_tests.of(listed, reply, root)

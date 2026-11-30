@@ -59,16 +59,24 @@ local function language_of(reply)
   return "c"
 end
 
---- @implNote CMake puts the platform's `lib` in front of whatever `outputName` says, so a name
---- carried with it, as one a `DEBUG_POSTFIX` changed is, would come out as `liblib...`.
-local function output_name_of(target)
+--- @implNote CMake puts the platform's `lib` in front of whatever `outputName` says, so a name carried with it, as
+--- one a `DEBUG_POSTFIX` or an `OUTPUT_NAME` changed is, would come out as `liblib...`. A library's file on a
+--- platform whose libraries end in `.a`, `.so` or `.dylib` starts with that `lib` unless the target sets its own
+--- `PREFIX`, which `migrate_blockers` refuses; a MinGW `libfoo.dll` of a target `foo` takes it too, so a name of
+--- `lib` and the target's own is stripped whatever the file ends in.
+local function has_the_platform_prefix(target, base, properties)
+  if KINDS[target.type].kind ~= "library" or properties.PREFIX ~= nil then return false end
+  if string.sub(base, 1, #target.name + 3) == "lib" .. target.name then return true end
+  local name = target.nameOnDisk
+  if string.match(name, "^lib") == nil then return false end
+  return string.match(name, "%.a$") ~= nil or string.match(name, "%.so$") ~= nil or string.match(name, "%.dylib$") ~= nil
+end
+
+local function output_name_of(target, properties)
   local base = target.nameOnDisk
   if base == nil then return nil end
   for _, extension in ipairs(OUTPUT_EXTENSIONS) do base = string.gsub(base, extension, "") end
-  local unprefixed = "lib" .. target.name
-  if KINDS[target.type].kind == "library" and string.sub(base, 1, #unprefixed) == unprefixed then
-    base = string.sub(base, 4)
-  end
+  if has_the_platform_prefix(target, base, properties) then base = string.sub(base, 4) end
   if base == target.name then return nil end
   return base
 end
@@ -275,6 +283,29 @@ local function per_language(groups, read)
   return nil
 end
 
+--- The one preset a target's `<LANG>_VISIBILITY_PRESET` properties give, else nil; `migrate_blockers` names two
+--- that differ and a value daukle/cmake does not write.
+local function visibility_of(properties)
+  local preset = nil
+  for _, name in ipairs({ "C_VISIBILITY_PRESET", "CXX_VISIBILITY_PRESET" }) do
+    local property = properties[name]
+    if property ~= nil then
+      if not values.VISIBILITY_PRESETS[property.value] or (preset ~= nil and preset ~= property.value) then
+        return nil
+      end
+      preset = property.value
+    end
+  end
+  return preset
+end
+
+local function inlines_hidden_of(properties)
+  local property = properties.VISIBILITY_INLINES_HIDDEN
+  if property == nil then return nil end
+  if values.is_cmake_false(property.value) then return nil end
+  return true
+end
+
 --- @param of_both_languages whether the project compiles C and C++, where a standard and an
 --- extensions switch are written per language
 --- @param writes what the read's configure wrote, from `migrate_read.read`
@@ -286,6 +317,7 @@ local function target_entry(target, reply, root, configuration, imported, of_bot
   local groups = target.compileGroups or {}
   local group = groups[1] or {}
   local links, system = links_of(target, reply, imported, fetched_links)
+  local properties = (writes.target_properties or {})[target.name] or {}
   local function options_of(each) return nonempty(compile_options_of(each, target, reply, configuration)) end
   local entry = {
     name = target.name,
@@ -297,7 +329,9 @@ local function target_entry(target, reply, root, configuration, imported, of_bot
     defines = nonempty(defines_of(group, reply, root)),
     standard = standard_of(group),
     extensions = extensions_of(group),
-    outputName = output_name_of(target),
+    outputName = output_name_of(target, properties),
+    visibility = visibility_of(properties),
+    inlinesHidden = inlines_hidden_of(properties),
     links = nonempty(links),
     systemLinks = nonempty(system),
   }
@@ -350,6 +384,18 @@ local function written_files_of(carried, writes)
   return files
 end
 
+--- Records the written files of each build directory a fetched entry's `directory` includes, when every one of
+--- them is carried; `migrate_blockers` names a directory that is not.
+local function carry_directory_includes(entries, writes, carried)
+  for _, entry in ipairs(entries) do
+    for _, include in ipairs(entry.directory ~= nil and entry.directory.includes or {}) do
+      if type(include) == "table" then
+        for _, file in ipairs(trace.directory_state(writes, include.build).carried or {}) do carried[file] = true end
+      end
+    end
+  end
+end
+
 --- The `[toolchains.cmake]` block, project and version a configured build translates into.
 --- @param root_text the root `CMakeLists.txt`'s text, for its own floor
 --- @param writes what the read's configure wrote, from `migrate_read.read`
@@ -370,6 +416,7 @@ local function translate(reply, root, configuration, root_text, cmake_version, w
                                          type(language) == "table", writes, carried, fetched_links)
   end
   local fetched_entries = migrate_fetched.manifest_entries(fetched, fetched_links)
+  carry_directory_includes(fetched_entries, writes, carried)
   local config = { version = cmake_version, language = language,
                    minimumRequired = minimum_required_of(root_text), targets = targets }
   local written = written_files_of(carried, writes)

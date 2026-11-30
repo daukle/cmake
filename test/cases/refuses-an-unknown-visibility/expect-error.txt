@@ -1,0 +1,1 @@
+"targets[1].visibility" must be "default", "hidden", "protected" or "internal", not "secret"

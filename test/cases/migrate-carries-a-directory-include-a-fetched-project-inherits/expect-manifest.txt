@@ -1,0 +1,5 @@
+name = "dep"
+targets = ["dep"]
+
+includes = [{ build = "." }, "src"]
+defines = ["DEP_ANSWER=42"]
