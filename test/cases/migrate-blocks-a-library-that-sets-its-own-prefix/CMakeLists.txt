@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(prefixed LANGUAGES C)
+add_library(libcore STATIC core.c)
+set_target_properties(libcore PROPERTIES PREFIX "")
+add_executable(app main.c)
+target_link_libraries(app PRIVATE libcore)

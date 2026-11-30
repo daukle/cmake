@@ -1,0 +1,1 @@
+#define LEAK_CHECKED 1
