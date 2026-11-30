@@ -161,7 +161,8 @@ local function write_plan(read, written_files)
   for _, line in ipairs(fetched_lines(read)) do written[#written + 1] = line end
   daukle.write{ path = READ_DIR .. "/" .. plan.FILE,
                 text = plan.text(read.reply, read.root, plan_lines(read.tests), written,
-                                 migrate_run_targets.plan_lines(read.run_targets.carried)) }
+                                 migrate_run_targets.plan_lines(read.run_targets.carried),
+                                 function(path) return plan.read_if_present(read.read_dir .. "/" .. path) end) }
 end
 
 return { read = read, write_plan = write_plan, tests_of = tests_of, plan_lines = plan_lines, READ_DIR = READ_DIR,

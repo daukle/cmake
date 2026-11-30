@@ -1,0 +1,1 @@
+set(CMAKE_C_VISIBILITY_PRESET): gives a visibility to the targets of dep, which FetchContent made available after it

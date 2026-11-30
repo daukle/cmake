@@ -1,0 +1,3 @@
+core: sets UNITY_BUILD_RELOCATABLE, which daukle/cmake does not carry
+core: sets UNITY_BUILD_FILENAME_PREFIX, which daukle/cmake does not carry
+set(CMAKE_UNITY_BUILD_RELOCATABLE): gives the targets declared after it a unity build

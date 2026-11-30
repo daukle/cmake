@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(skipping LANGUAGES CXX)
+add_library(core STATIC one.cpp two.cpp slow.cpp)
+set_target_properties(core PROPERTIES UNITY_BUILD ON)
+set_source_files_properties(slow.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+add_executable(app main.cpp)
+target_link_libraries(app PRIVATE core)

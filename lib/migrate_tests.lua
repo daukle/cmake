@@ -10,7 +10,8 @@ local NAME_LIST_PROPERTIES = {
   { property = "FIXTURES_CLEANUP", key = "fixturesCleanup" },
 }
 
-local CARRIED_PROPERTIES = { WORKING_DIRECTORY = true, LABELS = true, TIMEOUT = true, WILL_FAIL = true }
+local CARRIED_PROPERTIES = { WORKING_DIRECTORY = true, LABELS = true, TIMEOUT = true, WILL_FAIL = true,
+                             ENVIRONMENT = true }
 for _, list in ipairs(NAME_LIST_PROPERTIES) do CARRIED_PROPERTIES[list.property] = true end
 
 --- ctest's own description of every test a configured build declares.
@@ -110,6 +111,76 @@ local function name_lists_of(test, blockers)
   return lists
 end
 
+--- Whether a folded text holds a root as a whole path: after its start or a separator of words or of a list,
+--- and before its end or a `/`.
+--- @implNote a short root such as `/app` would otherwise be found in `/opt/app/bin`, `/application` or `/app2`.
+local function holds_a_root(folded, root)
+  local from = 1
+  while true do
+    local at, stop = string.find(folded, root, from, true)
+    if at == nil then return false end
+    local starts = at == 1 or string.find(string.sub(folded, at - 1, at - 1), "[=:; ]") ~= nil
+    local ends = stop == #folded or string.sub(folded, stop + 1, stop + 1) == "/"
+    if starts and ends then return true end
+    from = at + 1
+  end
+end
+
+--- Whether a value holds an absolute path below the project or the read's build, in any spelling CMake writes.
+local function holds_a_path_into(value, reply, root)
+  local folded = string.lower((string.gsub(value, "\\", "/")))
+  for _, base in ipairs({ reply.build_root, root }) do
+    if holds_a_root(folded, string.lower(plan.normalised(base))) then return true end
+  end
+  return false
+end
+
+--- Whether a value holds the project root's text anywhere, as core's own check of a generated file finds it.
+--- @implNote core refuses such a file whether or not the text is a path, as `/app` inside `/opt/app/bin` is not.
+local function names_the_project_root(value, root)
+  local folded = string.lower((string.gsub(value, "\\", "/")))
+  return string.find(folded, string.lower(plan.normalised(root)), 1, true) ~= nil
+end
+
+--- Why one `ENVIRONMENT` assignment cannot be carried, else nil.
+--- @implNote a path into the project or the read's build would be carried as the literal path of the migration's
+--- own read, as a test argument into the old build would be, so it blocks.
+local function environment_why(assignment, name, value, seen, reply, root)
+  if name == nil then
+    return string.format('sets ENVIRONMENT to "%s", which is not a NAME=value daukle/cmake writes', assignment)
+  elseif seen[string.upper(name)] then
+    return string.format("sets %s twice in ENVIRONMENT, and daukle/cmake gives a test each variable once", name)
+  elseif values.escapes_cmake(value) then
+    return string.format('sets %s to "%s" in ENVIRONMENT, which holds a character daukle/cmake refuses in a'
+                         .. ' generated file', name, value)
+  elseif holds_a_path_into(value, reply, root) then
+    return string.format('sets %s in ENVIRONMENT to a path in the project or its build, "%s", which daukle/cmake'
+                         .. ' does not carry', name, value)
+  elseif names_the_project_root(value, root) then
+    return string.format('sets %s in ENVIRONMENT to "%s", which holds the text of the project root, and daukle'
+                         .. ' refuses a generated file that names it', name, value)
+  end
+  return nil
+end
+
+--- A test's `ENVIRONMENT` as `{ name, value }` pairs sorted by name, and a blocker for an assignment
+--- `daukle/cmake` cannot write.
+local function environment_of(test, reply, root, blockers)
+  local variables, seen = {}, {}
+  for _, assignment in ipairs(list_of(test, "ENVIRONMENT")) do
+    local name, value = string.match(assignment, "^([%a_][%w_]*)=(.*)$")
+    local why = environment_why(assignment, name, value, seen, reply, root)
+    if why ~= nil then
+      blockers[#blockers + 1] = blocker(test, why)
+    else
+      seen[string.upper(name)] = true
+      variables[#variables + 1] = { name = name, value = value }
+    end
+  end
+  table.sort(variables, function(left, right) return left.name < right.name end)
+  return variables
+end
+
 local function refused_in_path(text, refuse)
   if not values.escapes_cmake(text) then return false end
   refuse('passes "' .. text .. '", which holds a character daukle/cmake refuses in a generated file')
@@ -163,7 +234,8 @@ local function test_entry(test, reply, root, blockers)
   local will_fail = property_of(test, "WILL_FAIL")
   local entry = { name = test.name, target = target, args = args, workingDirectory = directory,
                   labels = list_of(test, "LABELS"), timeout = timeout,
-                  willFail = will_fail == true or will_fail == "ON" or will_fail == "TRUE" or will_fail == "1" }
+                  willFail = will_fail == true or will_fail == "ON" or will_fail == "TRUE" or will_fail == "1",
+                  environment = environment_of(test, reply, root, blockers) }
   for key, names in pairs(name_lists_of(test, blockers)) do entry[key] = names end
   return entry
 end
@@ -207,7 +279,9 @@ local function plan_line(test)
   for _, list in ipairs(NAME_LIST_PROPERTIES) do
     line = line .. " " .. list.key .. "=" .. table.concat(test[list.key], ";")
   end
-  return line
+  local assignments = {}
+  for index, variable in ipairs(test.environment) do assignments[index] = variable.name .. "=" .. variable.value end
+  return line .. " environment=" .. table.concat(assignments, ";")
 end
 
 --- The `tests` entries of the manifest, leaving out every property at its default.
@@ -224,6 +298,10 @@ local function manifest_entries(tests)
     }
     for _, list in ipairs(NAME_LIST_PROPERTIES) do
       if #test[list.key] > 0 then entries[#entries][list.key] = test[list.key] end
+    end
+    if #test.environment > 0 then
+      entries[#entries].environment = {}
+      for _, variable in ipairs(test.environment) do entries[#entries].environment[variable.name] = variable.value end
     end
   end
   return entries
