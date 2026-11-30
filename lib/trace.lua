@@ -325,7 +325,10 @@ end
 --- The target properties a target entry carries from the trace rather than the file API, which reports only the
 --- flags they become on the compilers that have them.
 local CARRIED_TARGET_PROPERTIES = { C_VISIBILITY_PRESET = true, CXX_VISIBILITY_PRESET = true,
-                                    VISIBILITY_INLINES_HIDDEN = true, PREFIX = true, SUFFIX = true }
+                                    VISIBILITY_INLINES_HIDDEN = true, PREFIX = true, SUFFIX = true,
+                                    UNITY_BUILD = true, UNITY_BUILD_BATCH_SIZE = true, UNITY_BUILD_MODE = true,
+                                    UNITY_BUILD_CODE_BEFORE_INCLUDE = true, UNITY_BUILD_CODE_AFTER_INCLUDE = true,
+                                    UNITY_BUILD_UNIQUE_ID = true }
 
 local function record_target_property(state, targets, name, value, where)
   if not CARRIED_TARGET_PROPERTIES[name] then return end

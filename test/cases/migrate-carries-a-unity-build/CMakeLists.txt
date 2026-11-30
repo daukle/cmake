@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(batched LANGUAGES CXX)
+add_library(core STATIC one.cpp two.cpp three.cpp)
+set_target_properties(core PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 2)
+add_executable(app main.cpp)
+target_link_libraries(app PRIVATE core)

@@ -117,13 +117,40 @@ local function object_library_of(source, reply)
   return nil
 end
 
+--- A source CMake wrote for a target's unity build as `{ batch, language, path }`, its path relative to the
+--- build, else nil.
+local function unity_source_of(source, target, reply)
+  local in_build = below(absolute(source.path, reply.source_root), normalised(reply.build_root))
+  if in_build == nil then return nil end
+  local owner, batch, language = string.match(in_build, "^.-CMakeFiles/([^/]+)%.dir/Unity/unity_(.-)_(%w+)%.[^/.]+$")
+  if owner ~= target.name then return nil end
+  return { batch = batch, language = language, path = in_build }
+end
+
+--- @implNote a unity source lies in each build's own target directory, so it is named by its target and
+--- batch, and each file it includes is compared in order: which sources share a batch decides what one
+--- translation unit sees.
+local function unity_lines(unity, target, roots)
+  local prefix = string.format("  unity-source %s %s %s", target.name, unity.batch, unity.language)
+  local text = roots.read_built ~= nil and roots.read_built(unity.path) or nil
+  if text == nil then return { prefix .. " absent" } end
+  local lines = {}
+  for included in string.gmatch(text, '#include "([^"\n]*)"') do
+    lines[#lines + 1] = string.format("%s %d %s", prefix, #lines + 1, string.sub(path_line("includes", included, roots), 3))
+  end
+  return lines
+end
+
 --- @implNote an object library's objects are named by the library, because their paths lie in
 --- each build's own directory.
 local function source_lines(reply, target, roots)
   local lines = {}
   for _, source in ipairs(target.sources or {}) do
     local library = object_library_of(source, reply)
-    if library ~= nil then
+    local unity = unity_source_of(source, target, reply)
+    if unity ~= nil then
+      for _, line in ipairs(unity_lines(unity, target, roots)) do lines[#lines + 1] = line end
+    elseif library ~= nil then
       lines[#lines + 1] = "  objects-of " .. library
     else
       local kind = source.isGenerated and "source-generated" or "source"
@@ -252,8 +279,9 @@ end
 
 --- @implNote a `UTILITY` target is named and nothing more: its sources are the rule files each build
 --- names by its own directory, and what a run target runs is compared by its own line.
-local function target_block(reply, target, project_root)
-  local roots = { base = reply.source_root, project = project_root, build = normalised(reply.build_root) }
+local function target_block(reply, target, project_root, read_built)
+  local roots = { base = reply.source_root, project = project_root, build = normalised(reply.build_root),
+                  read_built = read_built }
   local lines = { string.format("target %s %s", target.name, target.type),
                   "  output " .. (target.nameOnDisk or "-") }
   if target.type == "UTILITY" then
@@ -274,7 +302,8 @@ end
 --- @param test_lines one line per test, already sorted, from `migrate_tests.plan_line`
 --- @param written_lines one line per written file, from `trace.plan_line`
 --- @param run_lines one line per run target, already sorted, from `migrate_run_targets.plan_lines`
-local function text(reply, project_root, test_lines, written_lines, run_lines)
+--- @param read_built a reader of a file relative to the build, nil for one that is absent
+local function text(reply, project_root, test_lines, written_lines, run_lines, read_built)
   local root = normalised(project_root)
   local names = {}
   for name, target in pairs(reply.targets) do
@@ -282,7 +311,7 @@ local function text(reply, project_root, test_lines, written_lines, run_lines)
   end
   table.sort(names)
   local blocks = {}
-  for _, name in ipairs(names) do blocks[#blocks + 1] = target_block(reply, reply.targets[name], root) end
+  for _, name in ipairs(names) do blocks[#blocks + 1] = target_block(reply, reply.targets[name], root, read_built) end
   if test_lines ~= nil and #test_lines > 0 then blocks[#blocks + 1] = table.concat(test_lines, "\n") end
   if written_lines ~= nil and #written_lines > 0 then
     local sorted = {}
@@ -319,4 +348,5 @@ return { FILE = FILE, text = text, is_absolute = is_absolute, normalised = norma
          build_relative = build_relative, read_if_present = read_if_present, fetched_place_of = fetched_place_of, fetched_name_of = fetched_name_of,
          name_of_id = name_of_id, is_project_interface = is_project_interface, is_listed = is_listed,
          dependency_names = dependency_names, flattened_links = flattened_links,
-         is_dashboard_target = is_dashboard_target, object_library_of = object_library_of }
+         is_dashboard_target = is_dashboard_target, object_library_of = object_library_of,
+         unity_source_of = unity_source_of }

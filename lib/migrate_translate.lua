@@ -176,19 +176,27 @@ local function include_paths(group, reply, root, system, writes, carried)
   return paths
 end
 
+local function is_own_source(source, target, reply)
+  return not source.isGenerated and plan.unity_source_of(source, target, reply) == nil
+end
+
 --- @implNote a target of several compile groups keeps them in the order of its sources, so its
 --- sources are ordered by group first: the generated build then lists the groups as the original does.
-local function sources_of(target, reply, root)
+--- @implNote a unity build's sources keep the order the target lists them in, which decides its batches.
+local function sources_of(target, reply, root, unity_build)
   local entries = {}
   for _, source in ipairs(target.sources or {}) do
-    local path = not source.isGenerated and plan.project_relative(source.path, reply.source_root, root) or nil
+    local path = is_own_source(source, target, reply) and plan.project_relative(source.path, reply.source_root, root)
+                 or nil
     if path ~= nil then entries[#entries + 1] = { path = path, group = source.compileGroupIndex or -1 } end
   end
   local by_group = #(target.compileGroups or {}) > 1
-  table.sort(entries, function(left, right)
-    if by_group and left.group ~= right.group then return left.group < right.group end
-    return left.path < right.path
-  end)
+  if not unity_build then
+    table.sort(entries, function(left, right)
+      if by_group and left.group ~= right.group then return left.group < right.group end
+      return left.path < right.path
+    end)
+  end
   local sources = {}
   for index, entry in ipairs(entries) do sources[index] = entry.path end
   return sources
@@ -299,6 +307,30 @@ local function visibility_of(properties)
   return preset
 end
 
+local function is_set(property)
+  return property ~= nil and not values.is_cmake_false(property.value)
+end
+
+--- A whole number of sources a unity build's batch holds, else nil; `migrate_blockers` names any other value.
+local function unity_batch_size_of(properties)
+  local size = tonumber(properties.UNITY_BUILD_BATCH_SIZE ~= nil and properties.UNITY_BUILD_BATCH_SIZE.value or "")
+  if size == nil or size ~= math.floor(size) or size < 0 then return nil end
+  return size
+end
+
+--- @implNote a source a unity build compiles on its own is one the file API gives a compile group, which a source
+--- the unity build includes has not.
+local function unity_skipped_of(target, reply, root)
+  local skipped = {}
+  for _, source in ipairs(target.sources or {}) do
+    if source.compileGroupIndex ~= nil and is_own_source(source, target, reply) then
+      skipped[#skipped + 1] = plan.project_relative(source.path, reply.source_root, root)
+    end
+  end
+  table.sort(skipped)
+  return skipped
+end
+
 local function inlines_hidden_of(properties)
   local property = properties.VISIBILITY_INLINES_HIDDEN
   if property == nil then return nil end
@@ -319,11 +351,12 @@ local function target_entry(target, reply, root, configuration, imported, of_bot
   local links, system = links_of(target, reply, imported, fetched_links)
   local properties = (writes.target_properties or {})[target.name] or {}
   local function options_of(each) return nonempty(compile_options_of(each, target, reply, configuration)) end
+  local unity_build = is_set(properties.UNITY_BUILD)
   local entry = {
     name = target.name,
     kind = shape.kind,
     libraryType = shape.libraryType,
-    sources = sources_of(target, reply, root),
+    sources = sources_of(target, reply, root, unity_build),
     includes = nonempty(include_paths(group, reply, root, false, writes, carried)),
     systemIncludes = nonempty(include_paths(group, reply, root, true, writes, carried)),
     defines = nonempty(defines_of(group, reply, root)),
@@ -332,6 +365,9 @@ local function target_entry(target, reply, root, configuration, imported, of_bot
     outputName = output_name_of(target, properties),
     visibility = visibility_of(properties),
     inlinesHidden = inlines_hidden_of(properties),
+    unityBuild = unity_build or nil,
+    unityBatchSize = unity_build and unity_batch_size_of(properties) or nil,
+    unitySkipped = unity_build and nonempty(unity_skipped_of(target, reply, root)) or nil,
     links = nonempty(links),
     systemLinks = nonempty(system),
   }

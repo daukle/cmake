@@ -1,0 +1,1 @@
+core: sets UNITY_BUILD_MODE to "GROUP", and daukle/cmake builds a unity build only in batches

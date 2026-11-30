@@ -83,9 +83,21 @@ local function source_blocker(target, source, where, reply, root, writes)
   return nil
 end
 
+local function properties_of(target, writes)
+  return (writes.target_properties or {})[target.name] or {}
+end
+
+local function builds_a_unity_build(target, writes)
+  local property = properties_of(target, writes).UNITY_BUILD
+  return property ~= nil and not values.is_cmake_false(property.value)
+end
+
+--- @implNote a unity source CMake writes again from the `unityBuild` the translation carries.
 local function source_blockers(target, where, reply, root, writes, out)
+  local unity_build = builds_a_unity_build(target, writes)
   for _, source in ipairs(target.sources or {}) do
-    if plan.object_library_of(source, reply) == nil then
+    local is_carried_unity_source = unity_build and plan.unity_source_of(source, target, reply) ~= nil
+    if plan.object_library_of(source, reply) == nil and not is_carried_unity_source then
       out[#out + 1] = source_blocker(target, source, where, reply, root, writes)
     end
   end
@@ -300,7 +312,7 @@ local function unset_language_blockers(target, properties, set, out)
 end
 
 local function visibility_blockers(target, writes, out)
-  local properties = (writes.target_properties or {})[target.name] or {}
+  local properties = properties_of(target, writes)
   local seen = nil
   for _, name in ipairs({ "C_VISIBILITY_PRESET", "CXX_VISIBILITY_PRESET" }) do
     local property = properties[name]
@@ -321,7 +333,7 @@ end
 --- @implNote the translation names the file by `outputName` alone and lets CMake add the platform's own prefix
 --- and suffix, which a target's `PREFIX` or `SUFFIX` replaces differently per platform.
 local function affix_blockers(target, writes, out)
-  local properties = (writes.target_properties or {})[target.name] or {}
+  local properties = properties_of(target, writes)
   for _, name in ipairs({ "PREFIX", "SUFFIX" }) do
     if properties[name] ~= nil then
       out[#out + 1] = blocker(target.name, properties[name].where, string.format("sets %s, which daukle/cmake does"
@@ -330,17 +342,53 @@ local function affix_blockers(target, writes, out)
   end
 end
 
-local VISIBILITY_VARIABLES = { CMAKE_C_VISIBILITY_PRESET = true, CMAKE_CXX_VISIBILITY_PRESET = true,
-                               CMAKE_VISIBILITY_INLINES_HIDDEN = true }
+local UNITY_PROPERTIES_NOT_CARRIED = { "UNITY_BUILD_CODE_BEFORE_INCLUDE", "UNITY_BUILD_CODE_AFTER_INCLUDE",
+                                       "UNITY_BUILD_UNIQUE_ID" }
+
+--- What blocks the unity build a target's own `UNITY_BUILD` asks for: a mode other than batches, a batch size
+--- that is not a whole number, or a property that changes the unity sources' text.
+local function unity_blockers(target, writes, out)
+  if not builds_a_unity_build(target, writes) then return end
+  local properties = properties_of(target, writes)
+  local mode = properties.UNITY_BUILD_MODE
+  if mode ~= nil and string.upper(mode.value) ~= "BATCH" then
+    out[#out + 1] = blocker(target.name, mode.where, string.format('sets UNITY_BUILD_MODE to "%s", and daukle/cmake'
+                            .. ' builds a unity build only in batches', mode.value), TARGETS_ROW)
+  end
+  local size = properties.UNITY_BUILD_BATCH_SIZE
+  local number = size ~= nil and tonumber(size.value) or nil
+  if size ~= nil and (number == nil or number ~= math.floor(number) or number < 0) then
+    out[#out + 1] = blocker(target.name, size.where, string.format('sets UNITY_BUILD_BATCH_SIZE to "%s", which is'
+                            .. ' not a whole number of sources', size.value), TARGETS_ROW)
+  end
+  for _, name in ipairs(UNITY_PROPERTIES_NOT_CARRIED) do
+    if properties[name] ~= nil then
+      out[#out + 1] = blocker(target.name, properties[name].where, string.format("sets %s, which daukle/cmake does"
+                              .. " not carry", name), TARGETS_ROW)
+    end
+  end
+end
+
+--- The variables that initialise a property of every target declared after them, each with what it gives.
+local INITIALISING_VARIABLES = {
+  CMAKE_C_VISIBILITY_PRESET = { what = "a visibility", row = REQUIREMENTS_ROW },
+  CMAKE_CXX_VISIBILITY_PRESET = { what = "a visibility", row = REQUIREMENTS_ROW },
+  CMAKE_VISIBILITY_INLINES_HIDDEN = { what = "a visibility", row = REQUIREMENTS_ROW },
+  CMAKE_UNITY_BUILD = { what = "a unity build", row = TARGETS_ROW },
+  CMAKE_UNITY_BUILD_BATCH_SIZE = { what = "a unity build", row = TARGETS_ROW },
+  CMAKE_UNITY_BUILD_MODE = { what = "a unity build", row = TARGETS_ROW },
+  CMAKE_UNITY_BUILD_UNIQUE_ID = { what = "a unity build", row = TARGETS_ROW },
+}
 
 --- @implNote such a variable initialises the property of every target declared after it in its scope, which the
 --- translation does not follow; a target's own property it does.
-local function visibility_variable_blockers(writes, out)
+local function initialising_variable_blockers(writes, out)
   for _, set in ipairs(writes.fetch ~= nil and writes.fetch.sets or {}) do
-    if VISIBILITY_VARIABLES[set.args[1]] then
-      out[#out + 1] = blocker("set(" .. set.args[1] .. ")", set.where, "gives the targets declared after it a"
-                              .. " visibility, which daukle/cmake carries only from a target's own property",
-                              REQUIREMENTS_ROW)
+    local variable = INITIALISING_VARIABLES[set.args[1]]
+    if variable ~= nil then
+      out[#out + 1] = blocker("set(" .. set.args[1] .. ")", set.where, string.format("gives the targets declared"
+                              .. " after it %s, which daukle/cmake carries only from a target's own property",
+                              variable.what), variable.row)
     end
   end
 end
@@ -360,6 +408,7 @@ local function target_blockers(target, reply, root, translated_entry, writes, ru
   source_blockers(target, where, reply, root, writes, out)
   visibility_blockers(target, writes, out)
   affix_blockers(target, writes, out)
+  unity_blockers(target, writes, out)
   include_blockers(target, where, reply, root, writes, out)
   imported_link_blockers(target, where, reply, out)
   added_dependency_blockers(target, where, reply, out)
@@ -406,7 +455,7 @@ local function of(reply, root, translated, writes, run_targets, fetched)
     target_blockers(reply.targets[name], reply, root, entries[name], writes, run_targets, fetched, out)
   end
   directory_include_blockers(fetched, writes, out)
-  visibility_variable_blockers(writes, out)
+  initialising_variable_blockers(writes, out)
   return out
 end
 

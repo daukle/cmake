@@ -1,0 +1,4 @@
+  unity-source app 0 cxx 1 includes src/helper.cpp
+  unity-source app 0 cxx 2 includes src/main.cpp
+  source src/helper.cpp
+  source src/main.cpp

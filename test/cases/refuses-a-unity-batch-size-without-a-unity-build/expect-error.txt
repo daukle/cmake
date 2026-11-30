@@ -1,0 +1,1 @@
+"unityBatchSize" sizes a unity build, and the target sets no "unityBuild = true"
