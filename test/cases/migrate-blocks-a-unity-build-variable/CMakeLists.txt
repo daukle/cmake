@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(everything LANGUAGES CXX)
+set(CMAKE_UNITY_BUILD ON)
+add_library(core STATIC one.cpp two.cpp)
+add_executable(app main.cpp)
+target_link_libraries(app PRIVATE core)

@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(beside LANGUAGES C)
+enable_testing()
+add_executable(app main.c)
+add_test(NAME reads COMMAND app)
+set_tests_properties(reads PROPERTIES ENVIRONMENT "LONGER=${CMAKE_SOURCE_DIR}x/data;INSIDE=/opt${CMAKE_SOURCE_DIR}")

@@ -3,7 +3,7 @@ local values = daukle.require("lib/values")
 local TEST_KEYS = {
   name = true, target = true, args = true,
   workingDirectory = true, labels = true, timeout = true, willFail = true,
-  depends = true, fixturesSetup = true, fixturesRequired = true, fixturesCleanup = true,
+  depends = true, fixturesSetup = true, fixturesRequired = true, fixturesCleanup = true, environment = true,
 }
 
 --- The test's keys that each hold a list of test or fixture names, in the order they render.
@@ -135,6 +135,33 @@ local function checked_names(value, at, key)
   return list
 end
 
+--- A test's environment as `{ name, value }` pairs sorted by name.
+--- @implNote a value lands in one quoted `ENVIRONMENT` list, which ";" would split, so each is checked as text.
+local function checked_environment(value, at)
+  if value == nil then return {} end
+  local key = at .. ".environment"
+  if type(value) ~= "table" or #value > 0 then
+    error(string.format('%s must be a table of variables, such as { MODE = "fast" }, not a %s', key,
+                        type(value) == "table" and "list" or type(value)), 0)
+  end
+  local variables = {}
+  for name, text in pairs(value) do
+    if type(name) ~= "string" or string.match(name, "^[%a_][%w_]*$") == nil then
+      error(string.format('%s names "%s", and a variable name holds only letters, digits and "_", not first a'
+                          .. ' digit', key, tostring(name)), 0)
+    end
+    if type(text) ~= "string" then
+      error(string.format("%s.%s must be a string, not a %s", key, name, type(text)), 0)
+    end
+    if values.escapes_cmake(text) then
+      error(string.format('%s.%s may not carry a CMake metacharacter, and "%s" does', key, name, text), 0)
+    end
+    variables[#variables + 1] = { name = name, value = text }
+  end
+  table.sort(variables, function(left, right) return left.name < right.name end)
+  return variables
+end
+
 local function checked_will_fail(value, at)
   if value ~= nil and type(value) ~= "boolean" then
     error(string.format('%s.willFail must be true or false, not a %s', at, type(value)), 0)
@@ -188,6 +215,7 @@ local function tests_of(config, targets)
       labels = checked_labels(entry.labels, at),
       timeout = checked_timeout(entry.timeout, at),
       willFail = checked_will_fail(entry.willFail, at),
+      environment = checked_environment(entry.environment, at),
     }
     for _, key in ipairs(NAME_LIST_KEYS) do out[index][key] = checked_names(entry[key], at, key) end
   end

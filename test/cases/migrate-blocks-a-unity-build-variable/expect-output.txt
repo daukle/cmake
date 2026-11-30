@@ -1,0 +1,1 @@
+set(CMAKE_UNITY_BUILD): gives the targets declared after it a unity build, which daukle/cmake carries only from a target's own property

@@ -368,15 +368,7 @@ local SETTING_OF_COMMAND = {
   add_compile_options = "compileOptions", add_link_options = "linkOptions", add_compile_definitions = "defines",
 }
 
---- @implNote along the directories `add_subdirectory` added, not their paths: a sibling `a` of `a/b` is no
---- ancestor of it, and `add_subdirectory(../shared bin)` adds a child.
-local function inherits_from(parents, directory, ancestor)
-  while directory ~= nil do
-    if directory == ancestor then return true end
-    directory = parents[directory]
-  end
-  return false
-end
+local inherits_from = plan.inherits_from
 
 local function words_of(args)
   local words = {}

@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(grouped LANGUAGES CXX)
+add_library(core STATIC one.cpp two.cpp)
+set_target_properties(core PROPERTIES UNITY_BUILD ON UNITY_BUILD_MODE GROUP)
+set_source_files_properties(one.cpp two.cpp PROPERTIES UNITY_GROUP pair)
+add_executable(app main.cpp)
+target_link_libraries(app PRIVATE core)

@@ -1,0 +1,7 @@
+name = "core"
+unityBuild = true
+unityBatchSize = 2
+
+name = "app"
+!unityBuild
+!unityBatchSize

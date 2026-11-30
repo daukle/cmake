@@ -1,0 +1,1 @@
+greets: sets the test property ENVIRONMENT_MODIFICATION, which daukle/cmake does not declare

@@ -1,0 +1,14 @@
+name = "early"
+!visibility
+
+name = "before_lib"
+!visibility
+
+name = "late"
+visibility = "hidden"
+
+name = "after_lib"
+visibility = "hidden"
+
+name = "app"
+visibility = "hidden"

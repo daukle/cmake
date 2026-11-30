@@ -138,8 +138,11 @@ local function render(spec)
   --- has on record as a trap rather than a preference.
   --- @implNote the variable is per target, because two targets globbing into
   --- one DAUKLE_SOURCES would each compile the other's files.
+  --- @implNote a unity build batches its sources in the order the target lists them, so it keeps the
+  --- manifest's order as a target of both languages does.
   local function put_source_glob(target, variable)
-    if #spec.languages > 1 and #target.sources > 1 then
+    local keeps_order = #spec.languages > 1 or (target.unity ~= nil and target.unity.build == true)
+    if keeps_order and #target.sources > 1 then
       put_ordered_source_globs(target, variable)
       return
     end
@@ -203,6 +206,11 @@ local function render(spec)
       if #names > 0 then
         properties[#properties + 1] = string.format('%s "%s"', list.property, table.concat(names, ";"))
       end
+    end
+    if #test.environment > 0 then
+      local assignments = {}
+      for index, variable in ipairs(test.environment) do assignments[index] = variable.name .. "=" .. variable.value end
+      properties[#properties + 1] = string.format('ENVIRONMENT "%s"', table.concat(assignments, ";"))
     end
     if #properties > 0 then
       put(string.format("set_tests_properties(%s PROPERTIES %s)", test.name,
@@ -348,6 +356,19 @@ local function render(spec)
     end
   end
 
+  local function put_unity_build(target)
+    local unity = target.unity
+    if unity == nil or unity.build == nil then return end
+    local words = { unity.build and "UNITY_BUILD ON" or "UNITY_BUILD OFF" }
+    if unity.batchSize ~= nil then words[#words + 1] = "UNITY_BUILD_BATCH_SIZE " .. unity.batchSize end
+    put(string.format("set_target_properties(%s PROPERTIES %s)", target.name, table.concat(words, " ")))
+    if #unity.skipped == 0 then return end
+    local paths = {}
+    for index, path in ipairs(unity.skipped) do paths[index] = source_path(path) end
+    put(string.format("set_source_files_properties(%s PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)",
+                      table.concat(paths, " ")))
+  end
+
   local function put_target(target, index)
     put_declaration(target, variable_for(index))
 
@@ -415,6 +436,7 @@ local function render(spec)
       put(string.format("set_target_properties(%s PROPERTIES VISIBILITY_INLINES_HIDDEN %s)", target.name,
                         target.inlinesHidden and "ON" or "OFF"))
     end
+    put_unity_build(target)
   end
 
   put(string.format("cmake_minimum_required(VERSION %s)", spec.minimum_required))

@@ -1,0 +1,1 @@
+tests[1].environment.PATHS may not carry a CMake metacharacter, and "a;b" does

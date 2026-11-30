@@ -36,7 +36,7 @@ local KNOWN_KEYS = {
   libraryType = true, extensions = true, outputName = true, visibility = true, inlinesHidden = true,
   tests = true, testArgs = true,
   findPackages = true, minimumRequired = true, dashboard = true, writtenFiles = true, runTargets = true,
-  fetched = true,
+  fetched = true, unityBuild = true, unityBatchSize = true, unitySkipped = true,
 }
 
 --- A library target's `libraryType`, as the `add_library` keyword it renders. Without one the
@@ -52,7 +52,7 @@ local LIBRARY_KEYWORDS = {
 local TARGET_KEYS = {
   name = true, kind = true, sources = true, standard = true, systemLinks = true,
   libraryType = true, extensions = true, outputName = true, languageCompileOptions = true, visibility = true,
-  inlinesHidden = true,
+  inlinesHidden = true, unityBuild = true, unityBatchSize = true, unitySkipped = true,
 }
 
 --- What reaches a target's consumers, each with the private key that does not.
@@ -64,7 +64,8 @@ local PRIVATE_KEY_OF = {}
 --- no manifest line: it builds nothing, so only what reaches its consumers can describe it.
 local REPLACEMENT_ON_AN_INTERFACE_LIBRARY = {
   sources = false, standard = false, systemLinks = false, extensions = false, outputName = false,
-  languageCompileOptions = false, visibility = false, inlinesHidden = false,
+  languageCompileOptions = false, visibility = false, inlinesHidden = false, unityBuild = false,
+  unityBatchSize = false, unitySkipped = false,
 }
 
 for _, family in ipairs(REQUIREMENT_FAMILIES) do
@@ -299,6 +300,43 @@ local function checked_visibility(value, at)
   return value
 end
 
+--- @implNote a TOML integer reaches a plugin as a float, so a whole number is told apart by its value.
+local function checked_batch_size(value, key)
+  if value == nil then return nil end
+  if type(value) ~= "number" or value ~= math.floor(value) or value < 0 then
+    error(string.format('"%s" must be a whole number of sources, 0 for one batch of all of them, not %s', key,
+                        tostring(value)), 0)
+  end
+  return string.format("%d", value)
+end
+
+--- @implNote each entry is one file, because CMake sets a source property on a file it names and a glob
+--- would name none.
+local function checked_skipped_sources(value, key)
+  local list = values.path_list(value, key, "files", "file")
+  for _, path in ipairs(list or {}) do
+    if string.find(path, "[%*%?%[]") ~= nil then
+      error(string.format('"%s" names files, and "%s" is a glob', key, path), 0)
+    end
+  end
+  return list
+end
+
+--- A target's `unityBuild`, `unityBatchSize` and `unitySkipped`, the last two only beside `unityBuild = true`.
+--- @param prefix what each key's name is spelled after in a message, such as `targets[1].`
+local function unity_of(entry, prefix)
+  local unity_build = checked_boolean(entry.unityBuild, prefix .. "unityBuild")
+  local batch_size = checked_batch_size(entry.unityBatchSize, prefix .. "unityBatchSize")
+  local skipped = checked_skipped_sources(entry.unitySkipped, prefix .. "unitySkipped")
+  for _, dependent in ipairs({ { "unityBatchSize", "sizes" }, { "unitySkipped", "leaves files out of" } }) do
+    if entry[dependent[1]] ~= nil and unity_build ~= true then
+      error(string.format('"%s%s" %s a unity build, and the target sets no "unityBuild = true"', prefix,
+                          dependent[1], dependent[2]), 0)
+    end
+  end
+  return { build = unity_build, batchSize = batch_size, skipped = skipped or {} }
+end
+
 --- @implNote the name of the file CMake writes, and `cmake:run` starts it by that name, so only a
 --- plain file name is taken: a path would move the binary away from where the run looks.
 local function checked_output_name(value, at)
@@ -347,6 +385,7 @@ local function targets_of(config, languages, project_target, package_names)
       visibility = checked_visibility(config.visibility, "visibility"),
       inlinesHidden = checked_boolean(config.inlinesHidden, "inlinesHidden"),
       systemLinks = values.system_library_list(config.systemLinks, "systemLinks") or {},
+      unity = unity_of(config, ""),
     }
     for _, family in ipairs(REQUIREMENT_FAMILIES) do
       local public, interface = consumer_forms_of(family.key)
@@ -422,6 +461,7 @@ local function targets_of(config, languages, project_target, package_names)
       visibility = checked_visibility(entry.visibility, at .. ".visibility"),
       inlinesHidden = checked_boolean(entry.inlinesHidden, at .. ".inlinesHidden"),
       systemLinks = values.system_library_list(entry.systemLinks, at .. ".systemLinks") or {},
+      unity = unity_of(entry, at .. "."),
     }
     for _, family in ipairs(REQUIREMENT_FAMILIES) do
       local public, interface = consumer_forms_of(family.key)

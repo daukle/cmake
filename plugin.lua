@@ -383,8 +383,9 @@ daukle.task{
     for _, line in ipairs(scanned ~= nil and fetched_lines(spec, scanned, reply, root, derived) or {}) do
       written[#written + 1] = line
     end
+    local function read_built(path) return plan.read_if_present(derived .. "/" .. BUILD_DIR .. "/" .. path) end
     daukle.write{ path = plan.FILE, text = plan.text(reply, root, migrate_read.plan_lines(tests), written,
                                                      scanned ~= nil and run_target_lines(spec, scanned, reply, root)
-                                                     or {}) }
+                                                     or {}, read_built) }
   end,
 }
