@@ -33,7 +33,7 @@ local function install_rules(reply, root)
 end
 
 --- What a migration reports without blocking: every frozen option, every directory's install
---- rules, and anything the translation dropped (RULES.md, D-280).
+--- rules, and anything the translation dropped (D-280).
 local function of(reply, root, translated)
   local notes = frozen_options(reply)
   for _, note in ipairs(install_rules(reply, root)) do notes[#notes + 1] = note end

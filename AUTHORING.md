@@ -605,7 +605,7 @@ once the result is proved (`D-280`; the design is `docs`' `superpowers/specs/202
 
 **Every `option` is frozen** at the value the read configured with, and **install rules are not
 migrated**; both are printed as `daukle migrate: migrator cmake: ...` lines and do not block
-(`RULES.md`, 2026-11-11). **It blocks**, naming the file and the target, on a generated source, a
+(`D-280`, 2026-11-11). **It blocks**, naming the file and the target, on a generated source, a
 source or include outside the project or written by a configure, C and C++ in one project, a
 `UTILITY` target, a `FetchContent` target, per-source settings, a value holding a character this
 plugin refuses, and a test property other than `WORKING_DIRECTORY`, `LABELS`, `TIMEOUT` and
