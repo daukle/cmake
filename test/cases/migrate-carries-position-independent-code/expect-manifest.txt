@@ -1,0 +1,5 @@
+name = "own"
+positionIndependent = true
+
+name = "inherited"
+positionIndependent = true

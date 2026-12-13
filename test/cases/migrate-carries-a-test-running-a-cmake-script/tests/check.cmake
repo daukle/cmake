@@ -1,0 +1,6 @@
+file(MAKE_DIRECTORY "${WORK}")
+execute_process(COMMAND "${TOOL}" "${DATA}/input.txt" OUTPUT_VARIABLE printed RESULT_VARIABLE code)
+if(NOT code EQUAL 0 OR NOT printed STREQUAL "input.txt\n")
+  message(FATAL_ERROR "tool printed \"${printed}\" and exited ${code}")
+endif()
+file(WRITE "${WORK}/ran.txt" "ran\n")

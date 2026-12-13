@@ -1,6 +1,7 @@
 local plan = daukle.require("lib/plan")
 local values = daukle.require("lib/values")
 local trace = daukle.require("lib/trace")
+local migrate_dependencies = daukle.require("lib/migrate_dependencies")
 
 local SURFACE = "CMAKE-SURFACE.md: "
 local TARGETS_ROW = SURFACE .. "2. Targets"
@@ -240,44 +241,13 @@ local function is_one_group_per_language(target)
   return settings_of(groups[1]) == settings_of(groups[2]) and compiles_each_source_as_its_extension(target)
 end
 
-local function linked_names_of(target, reply)
-  local names = {}
-  for _, key in ipairs({ "linkLibraries", "interfaceLinkLibraries" }) do
-    for _, link in ipairs(target[key] or {}) do
-      if link.id ~= nil then names[#names + 1] = plan.name_of_id(link.id) end
-    end
-  end
-  for _, source in ipairs(target.sources or {}) do
-    names[#names + 1] = plan.object_library_of(source, reply)
-  end
-  return names
-end
-
---- @implNote CMake orders a target after the whole static link closure, so `app -> core -> util` gives
---- `app` a dependency on `util` while its own `linkLibraries` names only `core`, and an interface library
---- passes its `interfaceLinkLibraries` on the same way.
-local function link_dependencies_of(target, reply)
-  local implied, pending = {}, linked_names_of(target, reply)
-  while #pending > 0 do
-    local name = table.remove(pending)
-    if not implied[name] then
-      implied[name] = true
-      local linked = reply.targets[name] or reply.abstract[name]
-      for _, next_name in ipairs(linked ~= nil and linked_names_of(linked, reply) or {}) do
-        pending[#pending + 1] = next_name
-      end
-    end
-  end
-  return implied
-end
-
---- @implNote a dependency no link implies came from `add_dependencies`, which the translation drops.
+--- @implNote a dependency no link implies came from `add_dependencies`, which the translation carries as
+--- `dependsOn` when it names a target the translation carries too.
 local function added_dependency_blockers(target, where, reply, out)
-  local implied = link_dependencies_of(target, reply)
-  for _, name in ipairs(plan.dependency_names(reply, target)) do
-    if not implied[name] then
-      out[#out + 1] = blocker(target.name, where, string.format("depends on %s through add_dependencies, which"
-                              .. " daukle/cmake does not declare", name), LOGIC_ROW)
+  for _, name in ipairs(migrate_dependencies.added(target, reply)) do
+    if not migrate_dependencies.is_carried(name, reply) then
+      out[#out + 1] = blocker(target.name, where, string.format("depends on %s through add_dependencies, and"
+                              .. " daukle/cmake declares a dependency only on a target it builds", name), LOGIC_ROW)
     end
   end
 end
@@ -370,8 +340,11 @@ local function unity_blockers(target, writes, out)
   end
 end
 
-local VISIBILITY_VARIABLES = { CMAKE_C_VISIBILITY_PRESET = true, CMAKE_CXX_VISIBILITY_PRESET = true,
-                               CMAKE_VISIBILITY_INLINES_HIDDEN = true }
+--- What each variable that initialises a carried property gives the targets declared after it.
+local INITIALISED = { CMAKE_C_VISIBILITY_PRESET = "gives a visibility to",
+                      CMAKE_CXX_VISIBILITY_PRESET = "gives a visibility to",
+                      CMAKE_VISIBILITY_INLINES_HIDDEN = "gives a visibility to",
+                      CMAKE_POSITION_INDEPENDENT_CODE = "makes position independent" }
 
 local UNITY_VARIABLES = { CMAKE_UNITY_BUILD = true, CMAKE_UNITY_BUILD_BATCH_SIZE = true, CMAKE_UNITY_BUILD_MODE = true,
                           CMAKE_UNITY_BUILD_UNIQUE_ID = true, CMAKE_UNITY_BUILD_RELOCATABLE = true }
@@ -395,9 +368,9 @@ local function visibility_reaching_a_fetch_blockers(fetch, out)
       local key = value ~= nil and (variable .. " " .. value.where .. " " .. call.where) or nil
       if key ~= nil and not seen[key] then
         seen[key] = true
-        out[#out + 1] = blocker("set(" .. variable .. ")", value.where, string.format("gives a visibility to the"
-                                .. " targets of %s, which FetchContent made available after it, and daukle/cmake"
-                                .. " does not carry it into a fetched project", table.concat(call.names, " ")),
+        out[#out + 1] = blocker("set(" .. variable .. ")", value.where, string.format("%s the targets of %s, which"
+                                .. " FetchContent made available after it, and daukle/cmake does not carry it into a"
+                                .. " fetched project", INITIALISED[variable], table.concat(call.names, " ")),
                                 REQUIREMENTS_ROW)
       end
     end
@@ -410,9 +383,10 @@ local function initialising_variable_blockers(writes, out)
   if writes.fetch ~= nil then visibility_reaching_a_fetch_blockers(writes.fetch, out) end
   for _, set in ipairs(writes.fetch ~= nil and writes.fetch.sets or {}) do
     local construct = "set(" .. set.args[1] .. ")"
-    if VISIBILITY_VARIABLES[set.args[1]] and trace.is_scoped_elsewhere(set) then
-      out[#out + 1] = blocker(construct, set.where, "gives the targets declared after it a visibility from the cache"
-                              .. " or a parent scope, which daukle/cmake does not follow", REQUIREMENTS_ROW)
+    if INITIALISED[set.args[1]] ~= nil and trace.is_scoped_elsewhere(set) then
+      out[#out + 1] = blocker(construct, set.where, string.format("%s the targets declared after it from the cache"
+                              .. " or a parent scope, which daukle/cmake does not follow", INITIALISED[set.args[1]]),
+                              REQUIREMENTS_ROW)
     elseif UNITY_VARIABLES[set.args[1]] then
       out[#out + 1] = blocker(construct, set.where, "gives the targets declared after it a unity build, which"
                               .. " daukle/cmake carries only from a target's own property", TARGETS_ROW)

@@ -1,8 +1,9 @@
 local values = daukle.require("lib/values")
 
 local TEST_KEYS = {
-  name = true, target = true, args = true,
-  workingDirectory = true, labels = true, timeout = true, willFail = true,
+  name = true, target = true, program = true, args = true,
+  workingDirectory = true, labels = true, timeout = true, willFail = true, runSerial = true,
+  passRegularExpression = true, failRegularExpression = true, skipReturnCode = true,
   depends = true, fixturesSetup = true, fixturesRequired = true, fixturesCleanup = true, environment = true,
 }
 
@@ -23,6 +24,21 @@ local function checked_test_name(value, at, seen)
   end
   seen[value] = at
   return value
+end
+
+--- The programs a test may run that the build does not produce, each as the CMake variable naming it.
+local PROGRAMS = { cmake = "${CMAKE_COMMAND}" }
+
+local function checked_test_program(entry, at)
+  if entry.program == nil then return nil end
+  if entry.target ~= nil then
+    error(string.format('%s names both a "target" and a "program", and a test runs one of them', at), 0)
+  end
+  if PROGRAMS[entry.program] == nil then
+    error(string.format('%s runs the program "%s", and a test runs a target the build produces or "cmake",'
+                        .. ' the CMake that builds it', at, tostring(entry.program)), 0)
+  end
+  return entry.program
 end
 
 local function checked_test_target(value, at, executables)
@@ -88,39 +104,69 @@ local function checked_timeout(value, at)
   return string.format("%d", value)
 end
 
-local function is_argument_table(value, key)
-  if type(value) ~= "table" then return false end
-  for other in pairs(value) do
-    if other ~= key then return false end
+--- The keys an argument table names its place by, one of which it holds.
+local ARGUMENT_PLACES = { "path", "build", "target" }
+local ARGUMENT_FORMS = '{ path = "..." }, { build = "..." } or { target = "..." }, each with an optional prefix'
+
+--- Which place an argument table names, or nil when it is not one: exactly one place, and an optional `prefix`.
+local function place_of(value)
+  if type(value) ~= "table" then return nil end
+  local place
+  for key, item in pairs(value) do
+    if type(item) ~= "string" then return nil end
+    if key ~= "prefix" then
+      if place ~= nil then return nil end
+      place = key
+    end
   end
-  return type(value[key]) == "string"
+  for _, known in ipairs(ARGUMENT_PLACES) do
+    if place == known then return place end
+  end
+  return nil
 end
 
-local function check_argument(argument, key)
+--- @param built the names of the targets that produce a file, which a `{ target }` argument may name
+local function check_argument(argument, key, built)
   if type(argument) == "string" then
     values.cmake_text_list({ argument }, key, "arguments", "argument")
-  elseif is_argument_table(argument, "path") then
+    return
+  end
+  local place = place_of(argument)
+  if place == nil then
+    error(string.format('%s holds %s, and an argument is a string, %s', key,
+                        type(argument) == "table" and "a table that is not one" or ("a " .. type(argument)),
+                        ARGUMENT_FORMS), 0)
+  end
+  if argument.prefix ~= nil then values.cmake_text_list({ argument.prefix }, key .. ".prefix", "prefixes", "prefix") end
+  if place == "path" then
     values.path_list({ argument.path }, key, "paths", "path")
-  elseif is_argument_table(argument, "build") then
+  elseif place == "build" then
     values.checked_build_path(argument.build, key, "paths", "path", ROOT_ARGUMENT_ADVICE)
-  elseif type(argument) == "table" then
-    error(string.format('%s holds a table, and an argument table is { path = "..." } or { build = "..." }'
-                        .. ' and nothing else', key), 0)
-  else
-    error(string.format('"%s" must name an argument as a string, { path = "..." } or { build = "..." },'
-                        .. ' not a %s', key, type(argument)), 0)
+  elseif not built[argument.target] then
+    error(string.format('%s names the file of "%s", which is not a target this manifest builds', key,
+                        argument.target), 0)
   end
 end
 
---- A program's arguments, each a string, `{ path = "..." }` or `{ build = "..." }`.
-local function checked_args(value, at)
+--- A program's arguments, each a string or a table naming a project path, a build path or a target's file.
+--- @param built the names of the targets that produce a file, which a `{ target }` argument may name
+local function checked_args(value, at, built)
   local key = at .. ".args"
   if value == nil then return {} end
-  if type(value) ~= "table" or is_argument_table(value, "path") or is_argument_table(value, "build") then
+  if type(value) ~= "table" or place_of(value) ~= nil then
     error(string.format('"%s" must be a list of arguments, not a %s', key, type(value)), 0)
   end
-  for _, argument in ipairs(value) do check_argument(argument, key) end
+  for _, argument in ipairs(value) do check_argument(argument, key, built) end
   return value
+end
+
+--- The names of the targets that produce a file, which an argument may name with `{ target }`.
+local function built_targets_of(targets)
+  local built = {}
+  for _, target in ipairs(targets) do
+    if target.libraryKeyword ~= "INTERFACE" then built[target.name] = true end
+  end
+  return built
 end
 
 --- @implNote each name is one word, because the names are joined with ";" into one CMake list.
@@ -162,9 +208,22 @@ local function checked_environment(value, at)
   return variables
 end
 
-local function checked_will_fail(value, at)
+--- @implNote ctest takes a list of expressions, joined with ";", so each is checked as CMake text.
+local function checked_expressions(value, at, key)
+  return values.cmake_text_list(value, at .. "." .. key, "regular expressions", "regular expression") or {}
+end
+
+local function checked_skip_return_code(value, at)
+  if value == nil then return nil end
+  if type(value) ~= "number" or value ~= math.floor(value) or value < 0 or value > 255 then
+    error(string.format('%s.skipReturnCode must be a whole number from 0 to 255, not %s', at, tostring(value)), 0)
+  end
+  return string.format("%d", value)
+end
+
+local function checked_flag(value, at, key)
   if value ~= nil and type(value) ~= "boolean" then
-    error(string.format('%s.willFail must be true or false, not a %s', at, type(value)), 0)
+    error(string.format('%s.%s must be true or false, not a %s', at, key, type(value)), 0)
   end
   return value == true
 end
@@ -180,7 +239,7 @@ local function refuse_a_target_called_test(targets)
   end
 end
 
---- Every declared test, as `{ name, target, args }` and its properties,, each running an executable target.
+--- Every declared test, as `{ name, target or program, args }` and its properties.
 local function tests_of(config, targets)
   if config.tests == nil then return {} end
   if type(config.tests) ~= "table" or #config.tests == 0 then
@@ -194,6 +253,7 @@ local function tests_of(config, targets)
     if target.kind == "executable" then executables[target.name] = true end
   end
 
+  local built = built_targets_of(targets)
   local out = {}
   local seen = {}
   for index = 1, #config.tests do
@@ -207,14 +267,20 @@ local function tests_of(config, targets)
         error(string.format('"%s" is not a key a test knows, in %s', key, at), 0)
       end
     end
+    local program = checked_test_program(entry, at)
     out[index] = {
       name = checked_test_name(entry.name, at, seen),
-      target = checked_test_target(entry.target, at, executables),
-      args = checked_args(entry.args, at),
+      program = program,
+      target = program == nil and checked_test_target(entry.target, at, executables) or nil,
+      args = checked_args(entry.args, at, built),
       workingDirectory = checked_working_directory(entry.workingDirectory, at, ROOT_WORKING_DIRECTORY_ADVICE),
       labels = checked_labels(entry.labels, at),
       timeout = checked_timeout(entry.timeout, at),
-      willFail = checked_will_fail(entry.willFail, at),
+      willFail = checked_flag(entry.willFail, at, "willFail"),
+      runSerial = checked_flag(entry.runSerial, at, "runSerial"),
+      passRegularExpression = checked_expressions(entry.passRegularExpression, at, "passRegularExpression"),
+      failRegularExpression = checked_expressions(entry.failRegularExpression, at, "failRegularExpression"),
+      skipReturnCode = checked_skip_return_code(entry.skipReturnCode, at),
       environment = checked_environment(entry.environment, at),
     }
     for _, key in ipairs(NAME_LIST_KEYS) do out[index][key] = checked_names(entry[key], at, key) end
@@ -223,4 +289,4 @@ local function tests_of(config, targets)
 end
 
 return { tests_of = tests_of, checked_args = checked_args, checked_working_directory = checked_working_directory,
-         TEST_TASK = TEST_TASK }
+         built_targets_of = built_targets_of, PROGRAMS = PROGRAMS, TEST_TASK = TEST_TASK }

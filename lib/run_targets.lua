@@ -81,6 +81,7 @@ local function run_targets_of(config, project_targets)
     if target.kind == "executable" then executables[target.name] = true end
     target_tasks[target.task] = target.name
   end
+  local built = tests.built_targets_of(project_targets)
   local out, seen = {}, {}
   for index = 1, #config.runTargets do
     local entry = config.runTargets[index]
@@ -96,7 +97,7 @@ local function run_targets_of(config, project_targets)
     out[index] = {
       name = checked_name(entry.name, at, target_tasks, seen, config.dashboard == true),
       target = checked_target(entry.target, at, executables),
-      args = tests.checked_args(entry.args, at),
+      args = tests.checked_args(entry.args, at, built),
       workingDirectory = tests.checked_working_directory(entry.workingDirectory, at,
                                                          ROOT_WORKING_DIRECTORY_ADVICE),
     }

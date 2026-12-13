@@ -1,0 +1,7 @@
+name = "prints"
+passRegularExpression = ["ready", "done [0-9]+"]
+failRegularExpression = ["error"]
+runSerial = true
+
+name = "skips"
+skipReturnCode = 77

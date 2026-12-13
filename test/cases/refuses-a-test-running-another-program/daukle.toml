@@ -1,0 +1,25 @@
+schema = 1
+project = "example/app"
+version = "1.0.0"
+
+[modules]
+
+[plugins]
+cmake = "./plugins/cmake"
+
+[toolchains.cmake]
+version = "4.4"
+
+  [[toolchains.cmake.targets]]
+  name    = "tool"
+  sources = ["src/*.c"]
+
+  [[toolchains.cmake.tests]]
+  name    = "script"
+  program = "python"
+  args    = [{ prefix = "-DTOOL=", target = "tool" }, { prefix = "-DDATA=", path = "data" }, "-P", { path = "tests/check.cmake" }]
+
+  [[toolchains.cmake.tests]]
+  name   = "self"
+  target = "tool"
+  args   = [{ target = "tool" }, { prefix = "--out=", build = "out" }]

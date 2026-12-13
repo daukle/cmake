@@ -34,7 +34,7 @@ local KNOWN_KEYS = {
   buildType = true, generator = true, configureArgs = true, buildArgs = true, runArgs = true,
   dependencies = true, compiler = true, targets = true, default = true, systemLinks = true,
   libraryType = true, extensions = true, outputName = true, visibility = true, inlinesHidden = true,
-  tests = true, testArgs = true,
+  positionIndependent = true, tests = true, testArgs = true,
   findPackages = true, minimumRequired = true, dashboard = true, writtenFiles = true, runTargets = true,
   fetched = true, unityBuild = true, unityBatchSize = true, unitySkipped = true,
 }
@@ -52,7 +52,8 @@ local LIBRARY_KEYWORDS = {
 local TARGET_KEYS = {
   name = true, kind = true, sources = true, standard = true, systemLinks = true,
   libraryType = true, extensions = true, outputName = true, languageCompileOptions = true, visibility = true,
-  inlinesHidden = true, unityBuild = true, unityBatchSize = true, unitySkipped = true,
+  inlinesHidden = true, unityBuild = true, unityBatchSize = true, unitySkipped = true, dependsOn = true,
+  positionIndependent = true,
 }
 
 --- What reaches a target's consumers, each with the private key that does not.
@@ -65,7 +66,7 @@ local PRIVATE_KEY_OF = {}
 local REPLACEMENT_ON_AN_INTERFACE_LIBRARY = {
   sources = false, standard = false, systemLinks = false, extensions = false, outputName = false,
   languageCompileOptions = false, visibility = false, inlinesHidden = false, unityBuild = false,
-  unityBatchSize = false, unitySkipped = false,
+  unityBatchSize = false, unitySkipped = false, positionIndependent = false,
 }
 
 for _, family in ipairs(REQUIREMENT_FAMILIES) do
@@ -181,6 +182,17 @@ local function refuse_build_keys_on_an_interface_library(entry, at)
                      or ', since it compiles and links nothing'
       error(string.format('%s is an "interface" library and declares "%s", which only a library that'
                           .. ' is built can use%s', at, key, remedy), 0)
+    end
+  end
+end
+
+--- @implNote `add_dependencies` orders a build and links nothing, so a name the manifest does not declare would
+--- otherwise reach CMake, which refuses it only at generate time and names no manifest line.
+local function refuse_an_unknown_dependency(target, index, declared)
+  for _, name in ipairs(target.dependsOn) do
+    if not declared[name] or name == target.name then
+      error(string.format('targets[%d].dependsOn names "%s", and a target depends only on another target the'
+                          .. ' manifest declares', index, name), 0)
     end
   end
 end
@@ -384,8 +396,10 @@ local function targets_of(config, languages, project_target, package_names)
       outputName = checked_output_name(config.outputName, "outputName"),
       visibility = checked_visibility(config.visibility, "visibility"),
       inlinesHidden = checked_boolean(config.inlinesHidden, "inlinesHidden"),
+      positionIndependent = checked_boolean(config.positionIndependent, "positionIndependent"),
       systemLinks = values.system_library_list(config.systemLinks, "systemLinks") or {},
       unity = unity_of(config, ""),
+      dependsOn = {},
     }
     for _, family in ipairs(REQUIREMENT_FAMILIES) do
       local public, interface = consumer_forms_of(family.key)
@@ -460,8 +474,10 @@ local function targets_of(config, languages, project_target, package_names)
       outputName = checked_output_name(entry.outputName, at .. ".outputName"),
       visibility = checked_visibility(entry.visibility, at .. ".visibility"),
       inlinesHidden = checked_boolean(entry.inlinesHidden, at .. ".inlinesHidden"),
+      positionIndependent = checked_boolean(entry.positionIndependent, at .. ".positionIndependent"),
       systemLinks = values.system_library_list(entry.systemLinks, at .. ".systemLinks") or {},
       unity = unity_of(entry, at .. "."),
+      dependsOn = values.cmake_text_list(entry.dependsOn, at .. ".dependsOn", "target names", "target name") or {},
     }
     for _, family in ipairs(REQUIREMENT_FAMILIES) do
       local public, interface = consumer_forms_of(family.key)
@@ -476,6 +492,7 @@ local function targets_of(config, languages, project_target, package_names)
   for index = 1, #out do
     refuse_an_unknown_link(out[index], index, declared, package_names)
     refuse_a_link_to_a_module(out[index], index, keyword_of)
+    refuse_an_unknown_dependency(out[index], index, declared)
     refuse_a_known_name_as_a_system_library(out[index], 'targets[' .. index .. '].systemLinks',
                                             declared, package_names)
   end

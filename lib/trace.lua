@@ -329,7 +329,7 @@ local CARRIED_TARGET_PROPERTIES = { C_VISIBILITY_PRESET = true, CXX_VISIBILITY_P
                                     UNITY_BUILD = true, UNITY_BUILD_BATCH_SIZE = true, UNITY_BUILD_MODE = true,
                                     UNITY_BUILD_CODE_BEFORE_INCLUDE = true, UNITY_BUILD_CODE_AFTER_INCLUDE = true,
                                     UNITY_BUILD_UNIQUE_ID = true, UNITY_BUILD_RELOCATABLE = true,
-                                    UNITY_BUILD_FILENAME_PREFIX = true }
+                                    UNITY_BUILD_FILENAME_PREFIX = true, POSITION_INDEPENDENT_CODE = true }
 
 local function record_target_property(state, targets, name, value, where)
   if not CARRIED_TARGET_PROPERTIES[name] then return end
@@ -342,7 +342,8 @@ end
 --- The variables that initialise a carried property of each target created after them, by the property.
 local INITIALISING_VARIABLES = { CMAKE_C_VISIBILITY_PRESET = "C_VISIBILITY_PRESET",
                                  CMAKE_CXX_VISIBILITY_PRESET = "CXX_VISIBILITY_PRESET",
-                                 CMAKE_VISIBILITY_INLINES_HIDDEN = "VISIBILITY_INLINES_HIDDEN" }
+                                 CMAKE_VISIBILITY_INLINES_HIDDEN = "VISIBILITY_INLINES_HIDDEN",
+                                 CMAKE_POSITION_INDEPENDENT_CODE = "POSITION_INDEPENDENT_CODE" }
 
 --- Whether a set's variable is the target's own copy where the target was created.
 --- @implNote a directory's variables reach each directory it adds and each function and block in them, and a

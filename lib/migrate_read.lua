@@ -133,7 +133,9 @@ local function read(context, provision)
     implicit_includes = implicit_includes })
   writes.carried_fetches = migrate_fetched.carried_names(fetched)
   local listed = tests_of(cmake, provision(context, CMAKE_VERSION, "ctest"), READ_DIR, BUILD_TYPE)
-  local tests, test_blockers = migrate_tests.of(listed, reply, root)
+  local tests, test_blockers = migrate_tests.of(listed, reply, root, function(relative)
+    return plan.read_if_present(within(context.dir, relative))
+  end)
   return { reply = reply, root = root, tests = tests, test_blockers = test_blockers, writes = writes, fetched = fetched,
            run_targets = migrate_run_targets.of(writes.custom_targets, reply, root), read_dir = read_dir_in_project }
 end

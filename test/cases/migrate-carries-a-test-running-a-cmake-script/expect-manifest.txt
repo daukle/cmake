@@ -1,0 +1,14 @@
+name = "script"
+program = "cmake"
+
+name = "loads"
+target = "tool"
+
+target = "plugin"
+
+name = "same"
+program = "cmake"
+args = ["-E", "compare_files", { path = "data/input.txt" }, { path = "data/input.txt" }]
+
+name = "scan"
+program = "cmake"

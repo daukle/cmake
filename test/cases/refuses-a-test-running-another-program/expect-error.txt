@@ -1,0 +1,1 @@
+tests[1] runs the program "python", and a test runs a target the build produces or "cmake", the CMake that builds it

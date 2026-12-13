@@ -39,6 +39,8 @@ version = "4.4"
 | `extensions` | CMake's | `true` or `false`, the compiler's language extensions; per language in a project of both |
 | `outputName` | the target's name | the file name CMake writes, which `cmake:run` starts |
 | `visibility`, `inlinesHidden` | CMake's | the symbol visibility preset (`"default"`, `"hidden"`, `"protected"`, `"internal"`) and whether inline functions are hidden |
+| `positionIndependent` | CMake's | `true` or `false`, `POSITION_INDEPENDENT_CODE`: whether a static or object library's code can be linked into a shared one |
+| `dependsOn` | none | targets this one is built after, `add_dependencies`, for an order no link gives, such as a program that loads a module |
 | `unityBuild`, `unityBatchSize`, `unitySkipped` | CMake's | whether CMake compiles the target's sources in batches of one translation unit each, how many sources a batch holds, and which files it compiles on their own; see below |
 | `libraryType` | none | on a library, `"static"`, `"shared"`, `"module"` or `"object"`; `"interface"` only under `targets` |
 | `buildType` | `"Debug"` | the CMake build type |
@@ -78,7 +80,7 @@ version = "4.4"
 ```
 
 A target owns `name`, `kind`, `sources`, `standard`, `extensions`, `outputName`, `visibility`, `inlinesHidden`,
-`unityBuild`, `unityBatchSize`, `unitySkipped`, `systemLinks`,
+`positionIndependent`, `dependsOn`, `unityBuild`, `unityBatchSize`, `unitySkipped`, `systemLinks`,
 `languageCompileOptions` and the usage requirements `includes`, `systemIncludes`, `defines`, `links`,
 `compileOptions`, `linkOptions` and `features`, and a library also `libraryType` and the `public*` and `interface*`
 form of each usage requirement; everything else stays project wide.
@@ -107,6 +109,8 @@ on or off (`C_EXTENSIONS`, `CXX_EXTENSIONS`). **`outputName`** names the file CM
 target, a plain file name with no directory, and `cmake:run` starts an executable by that name.
 **`visibility`** sets `<LANG>_VISIBILITY_PRESET` for every language of the project and **`inlinesHidden`** sets
 `VISIBILITY_INLINES_HIDDEN`; a compiler without visibility flags, such as MSVC, ignores both, as CMake does.
+**`dependsOn`** names targets the manifest declares that are built before this one, rendered `add_dependencies`;
+it links nothing, and a name the manifest does not declare is refused.
 
 **`unityBuild = true`** sets `UNITY_BUILD`, so CMake writes sources that each `#include` a batch of the target's
 own and compiles those instead; `false` sets it `OFF`. **`unityBatchSize`** sets `UNITY_BUILD_BATCH_SIZE`, a whole
@@ -485,15 +489,31 @@ target = "checks"
 args   = ["--fast"]
 ```
 
-A test argument is a string passed as written, `{ path = "data/in.txt" }` for a project file, or
+A test argument is a string passed as written, `{ path = "data/in.txt" }` for a project file,
 `{ build = "tests/out/" }` for a path in the build directory, which the generated build spells from
-its own root; a trailing `/` is kept. Neither table may climb out with `..`.
+its own root (a trailing `/` is kept), or `{ target = "plugin" }` for the file a target of the manifest
+builds, rendered `$<TARGET_FILE:plugin>`, which names it on every generator. Neither path may climb out
+with `..`. Each table may carry a `prefix`, text written before the place in one argument, such as
+`{ prefix = "-DTOOL=", target = "tool" }`.
+
+**A test may run the CMake that builds the project instead of a target**, with `program = "cmake"` in
+place of `target`, rendered `${CMAKE_COMMAND}`; this is how a CMake script or a `-E` command is run as a test:
+
+```toml
+[[toolchains.cmake.tests]]
+name    = "layouts"
+program = "cmake"
+args    = [{ prefix = "-DTOOL=", target = "layouts" }, "-P", { path = "test/check.cmake" }]
+```
 
 A test's `name` holds letters, digits, `.`, `_` and `-`, and two tests may not share one. A test
 may also set `workingDirectory` (a directory in the project, or `{ build = "tests" }` for a
 directory of the build, which the generated build creates; ctest's default is the build
 directory), `labels` (words that `testArgs = ["-L", "fast"]` selects by), `timeout` (whole
-seconds), `willFail` (the test passes when the program fails) and `environment`, a table of variables the
+seconds), `willFail` (the test passes when the program fails), `runSerial` (ctest runs it alone),
+`passRegularExpression` and `failRegularExpression` (lists of expressions over the output that pass or fail it,
+CMake's `PASS_REGULAR_EXPRESSION` and `FAIL_REGULAR_EXPRESSION`), `skipReturnCode` (an exit code from 0 to 255
+that ctest reports as skipped) and `environment`, a table of variables the
 program runs with, such as `environment = { MODE = "fast" }`, rendered as ctest's `ENVIRONMENT`; a value may not
 hold `;` or another CMake metacharacter. A target
 called `test` already owns the task `cmake:test`, so a project with one keeps it and gets no test
@@ -597,7 +617,11 @@ once the result is proved (`D-280`; the design is `docs`' `superpowers/specs/202
 2. **It translates** each target into a `targets` entry with its effective sources, includes,
    defines and compile options, all `PRIVATE`, CMake's own default flags left out; a link to an
    imported target becomes a `findPackages` entry, an interface library is folded into the targets
-   that use it, and `add_test` entries become `tests`. The floor is the root file's own
+   that use it, and `add_test` entries become `tests`. A dependency `add_dependencies` adds on a
+   target it carries becomes `dependsOn`, an argument that is a target's file becomes `{ target }`
+   (with the `<word>=` before it as its `prefix`), and a test running CMake itself becomes
+   `program = "cmake"` when it runs a project script with `-P` or one of CMake's `-E` commands and
+   no argument names, or holds, a CMake file the migration removes. The floor is the root file's own
    `cmake_minimum_required`, and the version is always `4.4`.
 3. **It proves** through core: both builds are described as a plan of their targets and tests
    (`cmake:plan` writes the new one), and core compares the two byte for byte, naming the lines
@@ -606,10 +630,11 @@ once the result is proved (`D-280`; the design is `docs`' `superpowers/specs/202
 **Every `option` is frozen** at the value the read configured with, and **install rules are not
 migrated**; both are printed as `daukle migrate: migrator cmake: ...` lines and do not block
 (`D-280`, 2026-11-11). **It blocks**, naming the file and the target, on a generated source, a
-source or include outside the project or written by a configure, C and C++ in one project, a
+source or include outside the project or written by a configure, a
 `UTILITY` target, a `FetchContent` target, per-source settings, a value holding a character this
-plugin refuses, and a test property other than `WORKING_DIRECTORY`, `LABELS`, `TIMEOUT` and
-`WILL_FAIL`. Exit codes: `0` migrated and proved, `3` blocked, `4` migrated but not proved, `1` the
+plugin refuses, a test property it does not declare (`RESOURCE_LOCK`, `PROCESSORS` and the rest), and a test that runs CMake on a project rather than a script or a `-E` command. **A carried script that
+reads a removed CMake file through a path no argument names is not caught**: it proves, and
+`cmake:test` then fails, because the proof compares the plan and runs no test. Exit codes: `0` migrated and proved, `3` blocked, `4` migrated but not proved, `1` the
 read failed.
 
 ## Limits
