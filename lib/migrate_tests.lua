@@ -1,6 +1,7 @@
 local plan = daukle.require("lib/plan")
 local values = daukle.require("lib/values")
 local migrate_owned = daukle.require("lib/migrate_owned")
+local cmake_scripts = daukle.require("lib/cmake_scripts")
 
 local TESTING_ROW = "CMAKE-SURFACE.md: 8. Testing"
 --- The properties that hold test or fixture names, and the manifest key each is carried as.
@@ -257,15 +258,25 @@ local function holds_or_is(directory, path)
   return directory == "." or path == directory or string.sub(path, 1, #directory + 1) == directory .. "/"
 end
 
---- Whether CMake runs a project's script with `-P`, or one of its own `-E` commands, neither of which configures
---- a project.
-local function runs_a_script_or_a_command(args)
-  if args[1] == "-E" then return true end
+--- Whether CMake runs a project's script with `-P`, which configures no project itself.
+local function runs_a_script(args)
   for index, argument in ipairs(args) do
     local script = args[index + 1]
     if argument == "-P" and type(script) == "table" and script.path ~= nil and script.prefix == nil then return true end
   end
   return false
+end
+
+--- Why the way a test runs CMake cannot be carried, else nil.
+local function mode_why(args)
+  if args[1] == "-E" then
+    if cmake_scripts.is_self_contained_command(args[2]) then return nil end
+    return string.format("runs CMake with -E %s, which may run another program",
+                         type(args[2]) == "string" and args[2] or "and no command")
+  end
+  if runs_a_script(args) then return nil end
+  return "runs CMake on a project rather than a script with -P or a command with -E, and the migration removes"
+         .. " the project's CMake files"
 end
 
 --- Patterns of a CMake script that configures or builds a project, which reads the CMake files the migration removes.
@@ -299,17 +310,15 @@ local function script_why(args, removed, read_source)
   return nil
 end
 
---- Why a test running CMake cannot be carried, else nil: it runs a project's script with `-P` or a `-E` command,
---- no argument is a CMake file the migration removes, and a script given a directory holding one neither
---- configures a project nor names one of those files.
+--- Why a test running CMake cannot be carried, else nil: it runs a project's script with `-P` or a `-E` command
+--- that starts no other program, no argument is a CMake file the migration removes, and a script given a
+--- directory holding one neither configures a project nor names one of those files.
 --- @implNote CMake run on a directory configures that project's `CMakeLists.txt`, which the migration removes; a
 --- script reaching a removed file through a script it includes, or by a name it builds, is not caught.
 --- @param read_source function(relative) -> the text of a project file, or nil when it has none
 local function cmake_run_why(args, reply, root, read_source)
-  if not runs_a_script_or_a_command(args) then
-    return "runs CMake on a project rather than a script with -P or a command with -E, and the migration removes"
-           .. " the project's CMake files"
-  end
+  local unsupported_mode = mode_why(args)
+  if unsupported_mode ~= nil then return unsupported_mode end
   local removed = migrate_owned.removed_cmake_files(reply, root)
   local reaches_a_directory = false
   for _, argument in ipairs(args) do
@@ -357,7 +366,9 @@ local function program_target_of(program, reply)
     return nil, 'runs "' .. program .. '", which is not a target this project builds'
   end
   local fetched = plan.fetched_name_of(target, reply)
-  if fetched ~= nil then return nil, string.format('runs "%s", which the fetched project %s builds', program, fetched) end
+  if fetched ~= nil then
+    return nil, string.format('runs "%s", which the fetched project %s builds', program, fetched)
+  end
   return target.name, nil
 end
 
