@@ -438,6 +438,17 @@ local function directory_include_blockers(fetched, writes, out)
   end
 end
 
+--- What blocks a project holding CMake files of another repository.
+--- @param directories the second result of `migrate_owned.of`
+local function foreign_directory_blockers(directories)
+  local out = {}
+  for _, directory in ipairs(directories) do
+    out[#out + 1] = blocker(directory, "CMakeLists.txt", "is another repository, and daukle/cmake does not yet carry"
+                            .. " one as a dependency", DEPENDENCIES_ROW)
+  end
+  return out
+end
+
 --- Every construct of the read model a migration cannot carry, in core's blocker shape.
 --- @param translated what `migrate_translate.translate` returned
 --- @param writes what the read's configure wrote, from `migrate_read.read`
@@ -460,4 +471,4 @@ local function of(reply, root, translated, writes, run_targets, fetched)
   return out
 end
 
-return { of = of }
+return { of = of, foreign_directory_blockers = foreign_directory_blockers }

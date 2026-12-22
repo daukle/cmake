@@ -69,14 +69,17 @@ local function run_with(provision)
     else
       notes[#notes + 1] = nested_project_note(context, translated)
     end
+    local owned, foreign_directories = migrate_owned.of(context, reply, root)
+    local blockers = migrate_blockers.foreign_directory_blockers(foreign_directories)
+    append(blockers, migrate_blockers.of(reply, root, translated, read.writes, read.run_targets, read.fetched))
+    append(blockers, read.fetched.blockers)
+    append(blockers, read.test_blockers)
     return {
       manifest = manifest,
       foreign = {},
-      blockers = append(append(migrate_blockers.of(reply, root, translated, read.writes, read.run_targets,
-                                                   read.fetched), read.fetched.blockers),
-                        read.test_blockers),
+      blockers = blockers,
       notes = notes,
-      owned = migrate_owned.paths(context, reply, root),
+      owned = owned,
       proof = proof_of(context),
     }
   end
