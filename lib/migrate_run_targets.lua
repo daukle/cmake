@@ -66,6 +66,10 @@ local function is_executable(reply, name)
   return target ~= nil and target.type == "EXECUTABLE"
 end
 
+local function fetched_name_of(reply, name)
+  return plan.fetched_name_of(reply.targets[name], reply)
+end
+
 --- The executable target the one command runs, else nil; each phrase naming what is refused goes to `refuse`.
 local function program_of(parsed, reply, refuse)
   if #parsed.commands ~= 1 then
@@ -76,6 +80,10 @@ local function program_of(parsed, reply, refuse)
   local target = string.match(program, TARGET_FILE)
   if target == nil or not is_executable(reply, target) then
     refuse(string.format('runs "%s", which is not a program the project builds', program))
+    return nil
+  end
+  if fetched_name_of(reply, target) ~= nil then
+    refuse(string.format('runs "%s", which the fetched project %s builds', program, fetched_name_of(reply, target)))
     return nil
   end
   local depends = parsed.lists.DEPENDS or {}

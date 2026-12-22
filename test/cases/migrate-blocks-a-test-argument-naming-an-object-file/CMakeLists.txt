@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(arguments LANGUAGES C)
+enable_testing()
+add_executable(app main.c)
+add_library(parts OBJECT parts.c)
+add_test(NAME reads COMMAND app $<TARGET_OBJECTS:parts>)

@@ -41,15 +41,22 @@ local function needs_build(tests)
   return false
 end
 
-local function target_of_program(program, reply)
-  local wanted = plan.normalised(program)
-  for name, target in pairs(reply.targets) do
+--- The target a file is an artifact of, else nil.
+local function target_holding(file, reply)
+  local wanted = plan.absolute(file, reply.build_root)
+  for _, target in pairs(reply.targets) do
     for _, artifact in ipairs(target.artifacts or {}) do
-      local full = plan.normalised(reply.build_root .. "/" .. artifact.path)
-      if plan.normalised(artifact.path) == wanted or full == wanted then return name end
+      if plan.absolute(artifact.path, reply.build_root) == wanted then return target end
     end
   end
   return nil
+end
+
+--- Whether a target's artifact is the one file `$<TARGET_FILE>` names.
+--- @implNote on Windows a shared library's artifacts also hold its import library and its `.pdb`, and an object
+--- library's are its object files, of which `$<TARGET_FILE>` names none.
+local function is_target_file(file, target)
+  return target.type ~= "OBJECT_LIBRARY" and string.match(plan.normalised(file), "([^/]+)$") == target.nameOnDisk
 end
 
 local function property_of(test, name)
@@ -194,13 +201,25 @@ local function refused_in_path(text, refuse)
   return true
 end
 
+--- Why an argument naming a target's artifact cannot be carried as `{ target }`, else nil.
+local function artifact_why(file, target, reply)
+  local fetched = plan.fetched_name_of(target, reply)
+  if fetched ~= nil then return string.format('passes "%s", a file of the fetched project %s', file, fetched) end
+  if is_target_file(file, target) then return nil end
+  return string.format('passes "%s", a file of the target %s other than the one it builds', file, target.name)
+end
+
 --- A configured argument naming a place, as `daukle/cmake` declares one: `{ target }` for a target's file,
 --- `{ build }` or `{ path }`, else nil.
 --- @param refuse function(why), called for what the argument holds that cannot be carried
 local function place_of(text, reply, root, refuse)
   if not plan.is_absolute(text) then return nil end
-  local target = target_of_program(text, reply)
-  if target ~= nil then return { target = target } end
+  local target = target_holding(text, reply)
+  if target ~= nil then
+    local why = artifact_why(text, target, reply)
+    if why ~= nil then refuse(why) end
+    return { target = target.name }
+  end
   local in_build = build_relative(text, reply.build_root)
   if in_build ~= nil then
     if refused_in_path(in_build, refuse) then return nil end
@@ -331,12 +350,24 @@ local function expressions_of(test, blockers)
   return lists
 end
 
-local function test_entry(test, reply, root, blockers, read_source)
+--- The name of the project's own executable a test runs, else nil and why it runs none.
+local function program_target_of(program, reply)
+  local target = target_holding(program, reply)
+  if target == nil or target.type ~= "EXECUTABLE" then
+    return nil, 'runs "' .. program .. '", which is not a target this project builds'
+  end
+  local fetched = plan.fetched_name_of(target, reply)
+  if fetched ~= nil then return nil, string.format('runs "%s", which the fetched project %s builds', program, fetched) end
+  return target.name, nil
+end
+
+--- @param target_directories what `trace.scan` returned as `test_directories`
+local function test_entry(test, reply, root, blockers, read_source, target_directories)
   local runs_cmake = is_the_cmake(test.command[1], reply)
-  local target = not runs_cmake and target_of_program(test.command[1], reply) or nil
-  if target == nil and not runs_cmake then
-    blockers[#blockers + 1] = blocker(test, 'runs "' .. test.command[1] .. '", which is not a target this'
-                                      .. ' project builds')
+  local target, why_no_target = nil, nil
+  if not runs_cmake then target, why_no_target = program_target_of(test.command[1], reply) end
+  if why_no_target ~= nil then
+    blockers[#blockers + 1] = blocker(test, why_no_target)
     return nil
   end
   for _, property in ipairs(test.properties or {}) do
@@ -346,6 +377,10 @@ local function test_entry(test, reply, root, blockers, read_source)
     end
   end
   local function refuse(why) blockers[#blockers + 1] = blocker(test, why) end
+  if target_directories[test.name] ~= nil then
+    refuse(string.format('names the directory of a target\'s file with "%s", and the generated build may place that'
+                         .. ' file elsewhere', target_directories[test.name]))
+  end
   local args = {}
   for index = 2, #test.command do
     args[#args + 1] = argument_of(test.command[index], reply, root, refuse)
@@ -376,10 +411,11 @@ end
 --- Every listed test as `daukle/cmake` declares one, sorted by name, and what blocks the rest.
 --- @return tests, blockers
 --- @param read_source function(relative) -> the text of a project file, or nil when it has none
-local function of(listed_tests, reply, root, read_source)
+--- @param target_directories what `trace.scan` returned as `test_directories`, nil for the generated build
+local function of(listed_tests, reply, root, read_source, target_directories)
   local tests, blockers = {}, {}
   for _, test in ipairs(listed_tests) do
-    local entry = test_entry(test, reply, root, blockers, read_source)
+    local entry = test_entry(test, reply, root, blockers, read_source, target_directories or {})
     if entry ~= nil then tests[#tests + 1] = entry end
   end
   table.sort(tests, function(left, right) return left.name < right.name end)

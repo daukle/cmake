@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(arguments LANGUAGES C)
+enable_testing()
+add_executable(app main.c)
+add_library(plugin SHARED plugin.c)
+add_test(NAME links COMMAND app $<TARGET_LINKER_FILE:plugin>)

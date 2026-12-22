@@ -125,7 +125,7 @@ local function place_of(value)
   return nil
 end
 
---- @param built the names of the targets that produce a file, which a `{ target }` argument may name
+--- @param built the names of the targets that build one file, which a `{ target }` argument may name
 local function check_argument(argument, key, built)
   if type(argument) == "string" then
     values.cmake_text_list({ argument }, key, "arguments", "argument")
@@ -143,13 +143,13 @@ local function check_argument(argument, key, built)
   elseif place == "build" then
     values.checked_build_path(argument.build, key, "paths", "path", ROOT_ARGUMENT_ADVICE)
   elseif not built[argument.target] then
-    error(string.format('%s names the file of "%s", which is not a target this manifest builds', key,
+    error(string.format('%s names the file of "%s", which is not a target this manifest builds as one file', key,
                         argument.target), 0)
   end
 end
 
 --- A program's arguments, each a string or a table naming a project path, a build path or a target's file.
---- @param built the names of the targets that produce a file, which a `{ target }` argument may name
+--- @param built the names of the targets that build one file, which a `{ target }` argument may name
 local function checked_args(value, at, built)
   local key = at .. ".args"
   if value == nil then return {} end
@@ -160,11 +160,14 @@ local function checked_args(value, at, built)
   return value
 end
 
---- The names of the targets that produce a file, which an argument may name with `{ target }`.
+--- The targets that have no one file for `$<TARGET_FILE>` to name.
+local FILELESS_LIBRARIES = { INTERFACE = true, OBJECT = true }
+
+--- The names of the targets that build one file, which an argument may name with `{ target }`.
 local function built_targets_of(targets)
   local built = {}
   for _, target in ipairs(targets) do
-    if target.libraryKeyword ~= "INTERFACE" then built[target.name] = true end
+    if not FILELESS_LIBRARIES[target.libraryKeyword] then built[target.name] = true end
   end
   return built
 end
