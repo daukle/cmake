@@ -150,7 +150,7 @@ local function dropped_keywords_of(parsed)
   return dropped
 end
 
-local function run_target_of(name, declared, utility, reply, root)
+local function run_target_of(name, declared, utility, reply, root, writes)
   local parsed = sections_of(declared.words)
   local refused = {}
   local function refuse(why) refused[#refused + 1] = why end
@@ -160,7 +160,7 @@ local function run_target_of(name, declared, utility, reply, root)
   local args = {}
   if target ~= nil then
     for index = 2, #parsed.commands[1] do
-      args[#args + 1] = migrate_tests.argument_of(parsed.commands[1][index], reply, root, refuse)
+      args[#args + 1] = migrate_tests.argument_of(parsed.commands[1][index], reply, root, refuse, writes)
     end
   end
   shell_refusals(parsed, refuse)
@@ -174,13 +174,14 @@ end
 --- Every `add_custom_target` that runs a built program, as `daukle/cmake` declares a run target, and why
 --- each other one the project's files declare is refused.
 --- @param custom_targets `{ [name] = { words, where } }`, from `trace.scan`
+--- @param writes what `trace.scan` found the read's configure wrote, nil for the generated build
 --- @return `{ carried = list sorted by name, refused = { [name] = { why, where } }, notes = list }`
-local function of(custom_targets, reply, root)
+local function of(custom_targets, reply, root, writes)
   local carried, refused, notes = {}, {}, {}
   for name, declared in pairs(custom_targets or {}) do
     local utility = reply.targets[name]
     if utility ~= nil and utility.type == "UTILITY" then
-      local run_target, phrases = run_target_of(name, declared, utility, reply, root)
+      local run_target, phrases = run_target_of(name, declared, utility, reply, root, writes)
       if #phrases > 0 then
         refused[name] = { why = table.concat(phrases, ", "), where = declared.where }
       else

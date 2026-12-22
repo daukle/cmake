@@ -816,6 +816,30 @@ local function directory_state(writes, directory)
   return unknown or { carried = paths }
 end
 
-return { FILE = FILE, arguments_of = arguments_of, INITIALISING_VARIABLES = INITIALISING_VARIABLES, is_scoped_elsewhere = is_scoped_elsewhere,
+local function is_carried_by_an_include(writes, path)
+  for directory in pairs(writes.listings) do
+    for _, carried in ipairs(directory_state(writes, directory).carried or {}) do
+      if carried == path then return true end
+    end
+  end
+  return false
+end
+
+--- The first file at or below a path of the build that the read's configure wrote and the generated build does
+--- not, else nil.
+--- @implNote the translation carries a written file only for a target that includes its directory.
+--- @param writes `{ written, configured, listings }`, from `scan` and `listings_of`
+local function uncarried_write_at(writes, path)
+  local found = nil
+  for _, files in ipairs({ writes.written, writes.configured }) do
+    for file in pairs(files) do
+      local is_at = file == path or string.sub(file, 1, #path + 1) == path .. "/"
+      if is_at and (found == nil or file < found) and not is_carried_by_an_include(writes, file) then found = file end
+    end
+  end
+  return found
+end
+
+return { FILE = FILE, uncarried_write_at = uncarried_write_at, arguments_of = arguments_of, INITIALISING_VARIABLES = INITIALISING_VARIABLES, is_scoped_elsewhere = is_scoped_elsewhere,
          initialised_value = initialised_value, parts_of = parts_of, plan_line = plan_line, scan = scan,
          listings_of = listings_of, directory_state = directory_state, fetched_written_lines = fetched_written_lines }

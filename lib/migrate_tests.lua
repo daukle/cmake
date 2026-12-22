@@ -1,6 +1,7 @@
 local plan = daukle.require("lib/plan")
 local values = daukle.require("lib/values")
 local migrate_owned = daukle.require("lib/migrate_owned")
+local trace = daukle.require("lib/trace")
 local machine_files = daukle.require("lib/machine_files")
 local cmake_scripts = daukle.require("lib/cmake_scripts")
 
@@ -229,10 +230,23 @@ local function artifact_why(file, target, reply)
   return string.format('passes "%s", a file of the target %s other than the one it builds', file, target.name)
 end
 
+--- Why an argument naming a place in the build cannot be carried as `{ build }`, else nil.
+--- @param writes what `trace.scan` found the read's configure wrote, nil for the generated build
+local function build_place_why(text, in_build, writes)
+  local written = writes ~= nil and trace.uncarried_write_at(writes, in_build) or nil
+  if written == nil then return nil end
+  if written == in_build then
+    return string.format('passes "%s", which the configure writes and the generated build does not', text)
+  end
+  return string.format('passes "%s", which holds "%s", a file the configure writes and the generated build does not',
+                       text, written)
+end
+
 --- A configured argument naming a place, as `daukle/cmake` declares one: `{ target }` for a target's file,
 --- `{ build }` or `{ path }`, else nil.
 --- @param refuse function(why), called for what the argument holds that cannot be carried
-local function place_of(text, reply, root, refuse)
+--- @param writes what `trace.scan` found the read's configure wrote, nil for the generated build
+local function place_of(text, reply, root, refuse, writes)
   if not plan.is_absolute(text) then return nil end
   local target = target_holding(text, reply)
   if target ~= nil then
@@ -243,6 +257,8 @@ local function place_of(text, reply, root, refuse)
   local in_build = build_relative(text, reply.build_root)
   if in_build ~= nil then
     if refused_in_path(in_build, refuse) then return nil end
+    local why = build_place_why(text, in_build, writes)
+    if why ~= nil then refuse(why) end
     return { build = in_build .. (string.match(text, "[/\\]$") ~= nil and "/" or "") }
   end
   if is_build_root(text, reply.build_root) then
@@ -265,13 +281,14 @@ end
 --- A configured argument as `daukle/cmake` declares one: a string, or a place with an optional prefix, such as
 --- `-DTOOL=` before a target's file.
 --- @param refuse function(why), called for what the argument holds that cannot be carried
-local function argument_of(text, reply, root, refuse)
-  local whole = place_of(text, reply, root, refuse)
+--- @param writes what `trace.scan` found the read's configure wrote, nil for the generated build
+local function argument_of(text, reply, root, refuse, writes)
+  local whole = place_of(text, reply, root, refuse, writes)
   if whole ~= nil then return whole end
   if refused_as_a_tool(text, reply, refuse) then return text end
   local prefix, rest = string.match(text, "^([^=]+=)(.+)$")
   if prefix ~= nil and not values.escapes_cmake(prefix) then
-    local place = place_of(rest, reply, root, refuse)
+    local place = place_of(rest, reply, root, refuse, writes)
     if place ~= nil then
       place.prefix = prefix
       return place
@@ -406,8 +423,8 @@ local function program_target_of(program, reply)
   return target.name, nil
 end
 
---- @param target_directories what `trace.scan` returned as `test_directories`
-local function test_entry(test, reply, root, blockers, read_source, target_directories)
+--- @param writes what `trace.scan` found the read's configure wrote and declared, nil for the generated build
+local function test_entry(test, reply, root, blockers, read_source, writes)
   local runs_cmake = is_the_cmake(test.command[1], reply)
   local target, why_no_target = nil, nil
   if not runs_cmake then target, why_no_target = program_target_of(test.command[1], reply) end
@@ -425,13 +442,14 @@ local function test_entry(test, reply, root, blockers, read_source, target_direc
   if not is_one_word(test.name) then
     refuse('is a test name daukle/cmake does not write, which holds only letters, digits, ".", "_" and "-"')
   end
-  if target_directories[test.name] ~= nil then
+  local target_directory = writes ~= nil and writes.test_directories[test.name] or nil
+  if target_directory ~= nil then
     refuse(string.format('names the directory of a target\'s file with "%s", and the generated build may place that'
-                         .. ' file elsewhere', target_directories[test.name]))
+                         .. ' file elsewhere', target_directory))
   end
   local args = {}
   for index = 2, #test.command do
-    args[#args + 1] = argument_of(test.command[index], reply, root, refuse)
+    args[#args + 1] = argument_of(test.command[index], reply, root, refuse, writes)
   end
   if runs_cmake then
     local why = cmake_run_why(args, reply, root, read_source)
@@ -458,11 +476,11 @@ end
 --- Every listed test as `daukle/cmake` declares one, sorted by name, and what blocks the rest.
 --- @return tests, blockers
 --- @param read_source function(relative) -> the text of a project file, or nil when it has none
---- @param target_directories what `trace.scan` returned as `test_directories`, nil for the generated build
-local function of(listed_tests, reply, root, read_source, target_directories)
+--- @param writes what `trace.scan` found the read's configure wrote and declared, nil for the generated build
+local function of(listed_tests, reply, root, read_source, writes)
   local tests, blockers = {}, {}
   for _, test in ipairs(listed_tests) do
-    local entry = test_entry(test, reply, root, blockers, read_source, target_directories or {})
+    local entry = test_entry(test, reply, root, blockers, read_source, writes)
     if entry ~= nil then tests[#tests + 1] = entry end
   end
   table.sort(tests, function(left, right) return left.name < right.name end)
