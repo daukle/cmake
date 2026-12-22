@@ -626,8 +626,7 @@ once the result is proved (`D-280`; the design is `docs`' `superpowers/specs/202
    target it carries becomes `dependsOn`, an argument that is a target's file becomes `{ target }`
    (with the `<word>=` before it as its `prefix`), and a test running CMake itself becomes
    `program = "cmake"` when it runs a project script with `-P` or one of CMake's `-E` commands that start
-   no other program, no argument names a CMake file the migration removes, and a script given a directory
-   that holds one configures no project. The floor is the root file's own
+   no other program. The floor is the root file's own
    `cmake_minimum_required`, and the version is always `4.4`.
 3. **It proves** through core: both builds are described as a plan of their targets and tests
    (`cmake:plan` writes the new one), and core compares the two byte for byte, naming the lines
@@ -638,21 +637,25 @@ migrated**; both are printed as `daukle migrate: migrator cmake: ...` lines and 
 (`D-280`, 2026-11-11). **It blocks**, naming the file and the target, on a generated source, a
 source or include outside the project or written by a configure, a
 `UTILITY` target, a `FetchContent` target, per-source settings, a value holding a character this
-plugin refuses, a test property it does not declare (`RESOURCE_LOCK`, `PROCESSORS` and the rest), a test name,
-label or timeout `tests` refuses, and a test that runs CMake on a project, itself, through `-E env`, `-E chdir`
-or `-E time`, or in its script. It also blocks **a test or run target argument the generated build cannot name
-faithfully**: a file of a target other than the one it builds (an import library, an object file), a fetched
-project's program, a target's directory (`$<TARGET_FILE_DIR:tool>`), a file the configure writes that no
-target's include carries, or a directory holding one, and a tool of the machine that migrates (a compiler, CMake
-itself, what `find_program` found), which blocks in a test's `ENVIRONMENT` too.
+plugin refuses, a `VERSION` or `SOVERSION` of a shared library or program, a command a target runs around its
+build (`add_custom_command(TARGET)`), an interface library declared outside the project, and a test property it
+does not declare (`RESOURCE_LOCK`, `PROCESSORS` and the rest).
 
-**A CMake file of another repository is never moved aside.** A directory above one that is a link, or holds a
-`.git` of its own, blocks once by name, because such a directory cannot yet be carried as a dependency. The
-project's own `.git` does not count.
+**A test or run target is carried only when the migration understands everything it names**; what it does not
+understand blocks, naming the test, the thing and what to do. Each argument, environment value and working
+directory is compared with what the old build held after its configure, with the CMake files that move aside, with
+where the targets are built, and with the paths of this machine. Each CMake script a test runs is read together
+with every script it includes or runs, and it must start no project, need no file that moves aside, and start no
+program the migration cannot follow. A tool of the machine has no form in the manifest, so a test that needs one
+blocks until it finds the tool itself.
 
-**Two things are carried and not caught**, because the proof compares the plan and runs no test, so `cmake:test`
-is what fails. A script that reads a removed CMake file through a path no argument names; and a test whose
-working directory in the build holds a file the configure wrote, which the generated build does not write.
+**What a test does without naming it is not seen**: a program that opens a removed file, or a program beside it,
+by a name of its own, a script that builds such a name, and a file the configure writes into the source tree.
+The proof compares plans and runs no test, so `cmake:test` is what shows these.
+
+**A CMake file of another repository is never moved aside.** A directory above one that holds a `.git` of its own, or
+a link that leads out of the project, blocks once by name, because such a directory cannot yet be carried as a
+dependency. The project's own `.git` does not count.
 
 Exit codes: `0` migrated and proved, `3` blocked, `4` migrated but not proved, `1` the read failed.
 
