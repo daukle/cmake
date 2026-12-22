@@ -492,7 +492,8 @@ args   = ["--fast"]
 A test argument is a string passed as written, `{ path = "data/in.txt" }` for a project file,
 `{ build = "tests/out/" }` for a path in the build directory, which the generated build spells from
 its own root (a trailing `/` is kept), or `{ target = "plugin" }` for the file a target of the manifest
-builds, rendered `$<TARGET_FILE:plugin>`, which names it on every generator. Neither path may climb out
+builds, rendered `$<TARGET_FILE:plugin>`, which names it on every generator; an object library builds no
+one file, so it is refused. Neither path may climb out
 with `..`. Each table may carry a `prefix`, text written before the place in one argument, such as
 `{ prefix = "-DTOOL=", target = "tool" }`.
 
@@ -512,7 +513,9 @@ directory of the build, which the generated build creates; ctest's default is th
 directory), `labels` (words that `testArgs = ["-L", "fast"]` selects by), `timeout` (whole
 seconds), `willFail` (the test passes when the program fails), `runSerial` (ctest runs it alone),
 `passRegularExpression` and `failRegularExpression` (lists of expressions over the output that pass or fail it,
-CMake's `PASS_REGULAR_EXPRESSION` and `FAIL_REGULAR_EXPRESSION`), `skipReturnCode` (an exit code from 0 to 255
+CMake's `PASS_REGULAR_EXPRESSION` and `FAIL_REGULAR_EXPRESSION`, each holding anything but a newline, `;`
+included; one with an unmatched `[` or `]`, or a backslash at its end, is refused unless it stands last, because
+CMake joins it to the next), `skipReturnCode` (an exit code from 0 to 255
 that ctest reports as skipped) and `environment`, a table of variables the
 program runs with, such as `environment = { MODE = "fast" }`, rendered as ctest's `ENVIRONMENT`; a value may not
 hold `;` or another CMake metacharacter. A target
@@ -574,13 +577,15 @@ would be testing the stub.
 - every success case is synced **twice** and must match after both
 - a case whose `expected/` is empty is a failure, not a pass
 - a case with `setup.sh` runs it in the sandbox first, so a manifest can carry a digest of
-  something the case builds at test time rather than one committed beside it
+  something the case builds at test time rather than one committed beside it; a `migrate` case's may exit
+  77 where the host cannot make what the case needs, which counts as a skip
 - a case with a `migrate` marker holds a CMake project instead of a manifest: it runs `daukle migrate`
   against the plugin served from a local catalog and asserts `expect-exit.txt` (0 migrated and
   proved, 3 blocked, 4 the proof failed), `expect-output.txt`, and `expect-manifest.txt`, whose
   paragraphs must each appear within one table of the written `daukle.toml` (a `!` line must not);
   `after-migrate` then runs each listed task on the migrated project and checks
-  `expect-after-output.txt`
+  `expect-after-output.txt`; on Windows `expect-exit.windows.txt` and `expect-output.windows.txt` stand in
+  for the files they name, where CMake gives a target files it has on no other host
 
 A fixture a case digests must be written **outside** the sandbox, because daukle refuses a
 generated file that carries the project root and the url lands in `CMakeLists.txt` verbatim. The
@@ -620,8 +625,9 @@ once the result is proved (`D-280`; the design is `docs`' `superpowers/specs/202
    that use it, and `add_test` entries become `tests`. A dependency `add_dependencies` adds on a
    target it carries becomes `dependsOn`, an argument that is a target's file becomes `{ target }`
    (with the `<word>=` before it as its `prefix`), and a test running CMake itself becomes
-   `program = "cmake"` when it runs a project script with `-P` or one of CMake's `-E` commands and
-   no argument names, or holds, a CMake file the migration removes. The floor is the root file's own
+   `program = "cmake"` when it runs a project script with `-P` or one of CMake's `-E` commands that start
+   no other program, no argument names a CMake file the migration removes, and a script given a directory
+   that holds one configures no project. The floor is the root file's own
    `cmake_minimum_required`, and the version is always `4.4`.
 3. **It proves** through core: both builds are described as a plan of their targets and tests
    (`cmake:plan` writes the new one), and core compares the two byte for byte, naming the lines
@@ -632,10 +638,23 @@ migrated**; both are printed as `daukle migrate: migrator cmake: ...` lines and 
 (`D-280`, 2026-11-11). **It blocks**, naming the file and the target, on a generated source, a
 source or include outside the project or written by a configure, a
 `UTILITY` target, a `FetchContent` target, per-source settings, a value holding a character this
-plugin refuses, a test property it does not declare (`RESOURCE_LOCK`, `PROCESSORS` and the rest), and a test that runs CMake on a project rather than a script or a `-E` command. **A carried script that
-reads a removed CMake file through a path no argument names is not caught**: it proves, and
-`cmake:test` then fails, because the proof compares the plan and runs no test. Exit codes: `0` migrated and proved, `3` blocked, `4` migrated but not proved, `1` the
-read failed.
+plugin refuses, a test property it does not declare (`RESOURCE_LOCK`, `PROCESSORS` and the rest), a test name,
+label or timeout `tests` refuses, and a test that runs CMake on a project, itself, through `-E env`, `-E chdir`
+or `-E time`, or in its script. It also blocks **a test or run target argument the generated build cannot name
+faithfully**: a file of a target other than the one it builds (an import library, an object file), a fetched
+project's program, a target's directory (`$<TARGET_FILE_DIR:tool>`), a file the configure writes that no
+target's include carries, or a directory holding one, and a tool of the machine that migrates (a compiler, CMake
+itself, what `find_program` found), which blocks in a test's `ENVIRONMENT` too.
+
+**A CMake file of another repository is never moved aside.** A directory above one that is a link, or holds a
+`.git` of its own, blocks once by name, because such a directory cannot yet be carried as a dependency. The
+project's own `.git` does not count.
+
+**Two things are carried and not caught**, because the proof compares the plan and runs no test, so `cmake:test`
+is what fails. A script that reads a removed CMake file through a path no argument names; and a test whose
+working directory in the build holds a file the configure wrote, which the generated build does not write.
+
+Exit codes: `0` migrated and proved, `3` blocked, `4` migrated but not proved, `1` the read failed.
 
 ## Limits
 
