@@ -1,0 +1,7 @@
+listfile: passes "
+/CMakeLists.txt", which is a CMake file the migration removes; give it a file of its own
+module: passes "--module=
+/cmake/helpers.cmake", which is a CMake file the migration removes; give it a file of its own
+relative: passes "CMakeLists.txt", which is a CMake file the migration removes; give it a file of its own
+directory: passes "
+/cmake", which holds "cmake/helpers.cmake", a CMake file the migration removes; name the files it needs

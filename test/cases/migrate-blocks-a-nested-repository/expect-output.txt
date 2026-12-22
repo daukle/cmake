@@ -1,1 +1,3 @@
-siblings/other: is another repository, and daukle/cmake does not yet carry one as a dependency
+siblings/other: is another repository, and daukle/cmake does not yet carry one as a dependency; migrate the project without it
+siblings/submodule: is another repository
+because 2 thing(s)

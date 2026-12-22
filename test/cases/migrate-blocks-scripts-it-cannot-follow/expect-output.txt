@@ -1,0 +1,16 @@
+wrapped: runs the script "test/wrapped.cmake", which starts a program through "${ARGN}", which cannot be followed
+forwarded: runs the script "test/forwarded.cmake", which starts a program through "${ARGV}", which cannot be followed
+found: runs the script "test/found.cmake", which configures or builds a project
+environment: runs the script "test/environment.cmake", which configures or builds a project
+dashboard: runs the script "test/dashboard.cmake", which configures or builds a project
+configured: runs the script "test/configured.cmake", which configures or builds a project
+including: runs the script "test/including.cmake" and through it "test/found.cmake", which configures or builds a project
+running: runs the script "test/running.cmake" and through it "test/found.cmake", which configures or builds a project
+beside: runs the script "test/beside.cmake", which configures or builds a project
+inside: runs the script "test/inside.cmake", which configures or builds a project
+module: runs the script "test/module.cmake", which names "cmake/helpers.cmake", a CMake file the migration removes
+shell: runs the script "test/shell.cmake", which runs sh, which runs what the migration does not read
+handed: runs the script "test/handed.cmake", which hands CMake to "${TOOL}"
+globbed: runs the script "test/globbed.cmake", which finds "CMakeLists.txt", a CMake file the migration removes
+evaluated: runs the script "test/evaluated.cmake", which runs commands through cmake_language, which cannot be followed
+replaced: runs the script "test/replaced.cmake", which starts a program through "${TOOL}", which cannot be followed

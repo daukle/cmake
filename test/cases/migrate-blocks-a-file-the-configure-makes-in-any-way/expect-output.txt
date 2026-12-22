@@ -1,0 +1,6 @@
+copied: passes "
+/data/in.txt", which the configure writes and the generated build does not; keep it as a file of the project
+generated: passes "
+/made", which holds "made/generated.txt", a file the configure writes
+touched: passes "
+/touched.txt", which the configure writes and the generated build does not; keep it as a file of the project

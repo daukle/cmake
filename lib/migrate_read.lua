@@ -3,6 +3,9 @@ local plan = daukle.require("lib/plan")
 local migrate_tests = daukle.require("lib/migrate_tests")
 local trace = daukle.require("lib/trace")
 local migrate_run_targets = daukle.require("lib/migrate_run_targets")
+local migrate_owned = daukle.require("lib/migrate_owned")
+local build_tree = daukle.require("lib/build_tree")
+local host_paths = daukle.require("lib/host_paths")
 local migrate_fetched = daukle.require("lib/migrate_fetched")
 
 local READ_DIR = "migrate-read"
@@ -125,19 +128,29 @@ local function read(context, provision)
   local reply = file_api.read_reply(read_dir_in_project, BUILD_TYPE)
   local root = instance_root_of(reply)
   local writes = writes_of(context, reply, root, read_dir_in_project)
+  local left = build_tree.files_left(read_dir_in_project, writes)
+  local run_root = plan.normalised(reply.source_root .. "/" .. climb_of(context.dir))
   local implicit_includes = {}
   for _, directory in ipairs(reply.implicit_includes) do implicit_includes[plan.normalised(directory)] = true end
   local fetched = migrate_fetched.of(writes.fetch, {
     cmake = cmake, derived = derived_of(context), read_dir = read_dir_in_project, build = plan.normalised(reply.build_root),
-    run_root = plan.normalised(reply.source_root .. "/" .. climb_of(context.dir)), project = plan.normalised(root),
+    run_root = run_root, project = plan.normalised(root),
     implicit_includes = implicit_includes })
   writes.carried_fetches = migrate_fetched.carried_names(fetched)
   local listed = tests_of(cmake, provision(context, CMAKE_VERSION, "ctest"), READ_DIR, BUILD_TYPE)
-  local tests, test_blockers = migrate_tests.of(listed, reply, root, function(relative)
-    return plan.read_if_present(within(context.dir, relative))
-  end, writes)
+  local moved = migrate_owned.moved_files(context, reply, root)
+  local texts = migrate_tests.texts_of(listed)
+  for _, text in ipairs(migrate_run_targets.texts_of(writes.custom_targets)) do texts[#texts + 1] = text end
+  local found = host_paths.found_among(cmake, derived_of(context), texts,
+                                       migrate_owned.directories_to_resolve(context, moved, run_root))
+  local understood = { reply = reply, root = root, writes = writes, left = left, found = found, moved = moved,
+                       read_source = function(relative)
+                         return migrate_owned.read_project_file(within(context.dir, relative))
+                       end }
+  local tests, test_blockers = migrate_tests.of(listed, reply, root, understood)
   return { reply = reply, root = root, tests = tests, test_blockers = test_blockers, writes = writes, fetched = fetched,
-           run_targets = migrate_run_targets.of(writes.custom_targets, reply, root, writes),
+           run_targets = migrate_run_targets.of(writes.custom_targets, reply, root, understood),
+           moved = moved, run_root = run_root, found = found,
            read_dir = read_dir_in_project }
 end
 

@@ -1,5 +1,3 @@
-local machine_files = daukle.require("lib/machine_files")
-
 local QUERIES = { "codemodel-v2", "cache-v2", "cmakeFiles-v1", "toolchains-v1" }
 
 --- @param build_dir relative to the derived directory, where `daukle.write` writes
@@ -63,8 +61,7 @@ end
 --- @param build_dir relative to the project root, where `daukle.read` and `daukle.list` look
 --- @return { targets = { [name] = target }, abstract = { [name] = target }, cache = { [name] = value },
 ---           cache_entries = list, directories = list, cmake_inputs = list, source_root = string,
----           build_root = string, configuration = string, implicit_includes = list,
----           tools = set of the paths `machine_files.tools_of` names }
+---           build_root = string, configuration = string, implicit_includes = list }
 local function read_reply(build_dir, configuration_name)
   local reply_dir = build_dir .. "/.cmake/api/v1/reply"
   local index = read_json(reply_dir, latest_index(reply_dir))
@@ -76,8 +73,7 @@ local function read_reply(build_dir, configuration_name)
   local reply = { targets = {}, abstract = {}, source_root = codemodel.paths.source,
                   build_root = codemodel.paths.build, cache = cache, cache_entries = cache_entries,
                   directories = configuration.directories or {}, cmake_inputs = inputs,
-                  configuration = configuration.name, implicit_includes = implicit_includes_of(toolchains),
-                  tools = machine_files.tools_of(cache, cache_entries, toolchains) }
+                  configuration = configuration.name, implicit_includes = implicit_includes_of(toolchains) }
   for _, entry in ipairs(configuration.targets) do
     reply.targets[entry.name] = read_json(reply_dir, entry.jsonFile)
   end

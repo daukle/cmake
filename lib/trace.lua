@@ -159,9 +159,10 @@ local function end_of_bracket(call, position, level)
 end
 
 --- The arguments of the call that opens the text, each `{ text, expands }`: quoted, bracket and
---- unquoted arguments, with comments and nested parentheses left out.
-local function arguments_of(call)
-  local opening = string.find(call, "(", 1, true)
+--- unquoted arguments, with comments and nested parentheses left out; and where the call ends.
+--- @param from where the call starts in the text, 1 when nil
+local function arguments_of(call, from)
+  local opening = string.find(call, "(", from or 1, true)
   local arguments, position, depth = {}, (opening or #call) + 1, 0
   while position <= #call do
     local char = string.sub(call, position, position)
@@ -190,7 +191,16 @@ local function arguments_of(call)
       position = stop + 1
     end
   end
-  return arguments
+  return arguments, position
+end
+
+--- Every reference the arguments of a call hold.
+local function references_of(call)
+  local references = {}
+  for _, argument in ipairs(arguments_of(call)) do
+    if argument.expands then references_in(argument.text, references) end
+  end
+  return references
 end
 
 --- What the text arguments of a `file(WRITE|APPEND)` call refer to: the mode and the path are
@@ -425,11 +435,39 @@ local TARGET_DIRECTORY = "%$<TARGET_[%u_]*DIRS?:[^<>]*>"
 
 --- @implNote ctest lists the evaluated directory, which reads as any other path into the build, so only the call
 --- as the trace keeps it still says that a target's file is meant.
-local function record_test_directory(state, args)
-  local name = args[1] == "NAME" and args[2] or args[1]
+local function target_directory_in(args)
   for _, argument in ipairs(args) do
     local expression = string.match(argument, TARGET_DIRECTORY)
-    if expression ~= nil then state.test_directories[name] = expression end
+    if expression ~= nil then return expression end
+  end
+  return nil
+end
+
+--- The tests a call declares or sets properties of, else an empty list.
+local function tests_named_by(command, args)
+  if command == "add_test" then return { args[1] == "NAME" and args[2] or args[1] } end
+  local names = {}
+  for index = command == "set_property" and 2 or 1, #args do
+    if args[index] == "PROPERTIES" or args[index] == "PROPERTY" then return names end
+    names[#names + 1] = args[index]
+  end
+  return names
+end
+
+local function environment_reference_in(call)
+  for _, reference in ipairs(references_of(call)) do
+    if reference.kind == "ENV" then return "$ENV{" .. reference.name .. "}" end
+  end
+  return nil
+end
+
+--- @param call the call as the project's file spells it, nil for one no file holds
+local function record_test_call(state, command, args, where, call)
+  for _, name in ipairs(tests_named_by(command, args)) do
+    local test = state.tests[name] or { where = where }
+    test.directory = test.directory or target_directory_in(args)
+    test.environment = test.environment or (call ~= nil and environment_reference_in(call) or nil)
+    state.tests[name] = test
   end
 end
 
@@ -453,10 +491,20 @@ local function creates_a_built_target(args)
   return true
 end
 
+local function names_tests(command, args)
+  return args[1] ~= nil and (command == "add_test" or command == "set_tests_properties"
+                             or (command == "set_property" and args[1] == "TEST"))
+end
+
 local function visit(entry, from_relative, roots, state, order, scope, listfile)
   local where = from_relative .. ":" .. string.format("%d", entry.line or 0)
   local args = entry.args or {}
   local command = string.lower(entry.cmd)
+  if names_tests(command, args) then
+    local call = evaluated_in(from_relative) == nil
+                 and call_text(entry, from_relative, roots.read_source, state.sources) or nil
+    return record_test_call(state, command, args, evaluated_in(from_relative) or where, call)
+  end
   if FETCH_COMMANDS[command] ~= nil then
     record_fetch_command(state, FETCH_COMMANDS[command], args, where, order, scope, directory_of(listfile))
   elseif command == "set_target_properties" or command == "set_property" then
@@ -474,8 +522,6 @@ local function visit(entry, from_relative, roots, state, order, scope, listfile)
   elseif CREATING_COMMANDS[command] and args[1] ~= nil and creates_a_built_target(args) then
     state.created[args[1]] = state.created[args[1]]
                              or { order = order, scope = scope, directory = directory_of(listfile) }
-  elseif command == "add_test" and args[1] ~= nil then
-    record_test_directory(state, args)
   elseif command == "add_custom_command" then
     record_build_command(state, args, where)
   elseif command == "project" and args[1] ~= nil then
@@ -590,7 +636,8 @@ end
 local TRACED = { file = true, configure_file = true, project = true, add_custom_target = true, set = true,
                  unset = true, option = true, cmake_dependent_option = true, list = true, string = true,
                  add_subdirectory = true, set_target_properties = true, set_property = true, add_library = true,
-                 add_executable = true, add_test = true, add_custom_command = true }
+                 add_executable = true, add_test = true, set_tests_properties = true,
+                 add_custom_command = true }
 for command in pairs(DIRECTORY_COMMANDS) do TRACED[command] = true end
 
 local function track_block(state, command, global, order)
@@ -633,8 +680,8 @@ local function scope_of(state, line, command, file, order)
 end
 
 local function new_state(roots)
-  return { files = {}, projects = {}, sources = {}, custom_targets = {}, test_directories = {}, build_commands = {},
-           calls = {}, functions = {}, blocks = {},
+  return { files = {}, projects = {}, sources = {}, custom_targets = {}, tests = {}, build_commands = {}, calls = {}, functions = {},
+           blocks = {},
            target_properties = {}, created = {},
            fetch = { declared = {}, made_available = {}, populated = {}, sets = {}, touches = {}, reads = {},
                      writes = {}, nested_declared = {}, parent_sets = {}, directory_calls = {}, parents = {},
@@ -648,8 +695,9 @@ end
 --- `{ words, where }` by name for `add_custom_target`, its words after the name as the trace expanded them, and
 --- `target_properties` holds each target's `CARRIED_TARGET_PROPERTIES` as `{ value, where }` by property name, the
 --- last call winning, and the property a variable of `INITIALISING_VARIABLES` gave a target that set none.
---- `test_directories` holds, by test name, the generator expression an `add_test` names a target file's directory with,
---- and `build_commands` by target the `{ step, where }` of its first `add_custom_command(TARGET)`.
+--- `tests` holds, by test name, `{ where, directory, environment }`: the call that added it, the generator expression
+--- one of its calls names a target file's directory with, and the `$ENV{}` one of them reads; `build_commands` by
+--- target the `{ step, where }` of its first `add_custom_command(TARGET)`.
 --- `fetch` holds what FetchContent did: `declared` by lowercased name `{ name, args, where, order, conflict }`;
 --- `made_available` and `populated` as `{ names, where, order, scope, directory }` in trace order; the project's
 --- own `directory_calls` (the commands of `DIRECTORY_COMMANDS`) as `{ command, args, where, order, directory }`;
@@ -687,7 +735,7 @@ local function scan(trace_text, roots)
   state.fetch.seen = nil
   record_initialised_properties(state)
   return { written = written, configured = configured, custom_targets = state.custom_targets, fetch = state.fetch,
-           target_properties = state.target_properties, test_directories = state.test_directories,
+           target_properties = state.target_properties, tests = state.tests,
            build_commands = state.build_commands }
 end
 
@@ -833,30 +881,17 @@ local function directory_state(writes, directory)
   return unknown or { carried = paths }
 end
 
-local function is_carried_by_an_include(writes, path)
-  for directory in pairs(writes.listings) do
-    for _, carried in ipairs(directory_state(writes, directory).carried or {}) do
-      if carried == path then return true end
-    end
-  end
-  return false
-end
-
---- The first file at or below a path of the build that the read's configure wrote and the generated build does
---- not, else nil.
---- @implNote the translation carries a written file only for a target that includes its directory.
+--- The files of the old build the generated build writes too, as a set: those of a directory a target includes.
 --- @param writes `{ written, configured, listings }`, from `scan` and `listings_of`
-local function uncarried_write_at(writes, path)
-  local found = nil
-  for _, files in ipairs({ writes.written, writes.configured }) do
-    for file in pairs(files) do
-      local is_at = file == path or string.sub(file, 1, #path + 1) == path .. "/"
-      if is_at and (found == nil or file < found) and not is_carried_by_an_include(writes, file) then found = file end
-    end
+local function written_again(writes)
+  local again = {}
+  for directory in pairs(writes.listings) do
+    for _, path in ipairs(directory_state(writes, directory).carried or {}) do again[path] = true end
   end
-  return found
+  return again
 end
 
-return { FILE = FILE, uncarried_write_at = uncarried_write_at, arguments_of = arguments_of, INITIALISING_VARIABLES = INITIALISING_VARIABLES, is_scoped_elsewhere = is_scoped_elsewhere,
+return { FILE = FILE, written_again = written_again, is_unread_file = is_unread_file, arguments_of = arguments_of,
+         INITIALISING_VARIABLES = INITIALISING_VARIABLES, is_scoped_elsewhere = is_scoped_elsewhere,
          initialised_value = initialised_value, parts_of = parts_of, plan_line = plan_line, scan = scan,
          listings_of = listings_of, directory_state = directory_state, fetched_written_lines = fetched_written_lines }

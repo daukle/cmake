@@ -1,8 +1,7 @@
 local plan = daukle.require("lib/plan")
 local values = daukle.require("lib/values")
-local migrate_owned = daukle.require("lib/migrate_owned")
-local trace = daukle.require("lib/trace")
-local machine_files = daukle.require("lib/machine_files")
+local build_tree = daukle.require("lib/build_tree")
+local host_paths = daukle.require("lib/host_paths")
 local cmake_scripts = daukle.require("lib/cmake_scripts")
 
 local TESTING_ROW = "CMAKE-SURFACE.md: 8. Testing"
@@ -25,14 +24,16 @@ local EXPRESSION_PROPERTIES = {
 for _, list in ipairs(NAME_LIST_PROPERTIES) do CARRIED_PROPERTIES[list.property] = true end
 
 --- ctest's own description of every test a configured build declares.
+--- @implNote ctest writes what it finds wrong with a regular expression to its output before the description.
 --- @param build_dir the build directory, relative to the directory ctest runs in
 local function listed(ctest, build_dir, configuration)
   local result = daukle.exec(ctest, { "--show-only=json-v1", "--test-dir", build_dir, "-C", configuration },
                              { capture = true, check = false })
-  if result.code ~= 0 then
+  local listing = string.match("\n" .. (result.stdout or ""), "\n({.*)$")
+  if result.code ~= 0 or listing == nil then
     error("ctest could not list the tests of " .. build_dir .. ":\n" .. (result.stderr or ""), 0)
   end
-  return daukle.json_parse(result.stdout).tests or {}
+  return daukle.json_parse(listing).tests or {}
 end
 
 --- @implNote a multi-config generator names a test's program only once that configuration is
@@ -175,47 +176,6 @@ local function names_the_project_root(value, root)
   return string.find(folded, string.lower(plan.normalised(root)), 1, true) ~= nil
 end
 
---- Why one `ENVIRONMENT` assignment cannot be carried, else nil.
---- @implNote a path into the project or the read's build would be carried as the literal path of the migration's
---- own read, as a test argument into the old build would be, so it blocks.
-local function environment_why(assignment, name, value, seen, reply, root)
-  if name == nil then
-    return string.format('sets ENVIRONMENT to "%s", which is not a NAME=value daukle/cmake writes', assignment)
-  elseif seen[string.upper(name)] then
-    return string.format("sets %s twice in ENVIRONMENT, and daukle/cmake gives a test each variable once", name)
-  elseif machine_files.is_tool(value, reply) then
-    return string.format('sets %s in ENVIRONMENT to "%s", a tool of this machine', name, value)
-  elseif values.escapes_cmake(value) then
-    return string.format('sets %s to "%s" in ENVIRONMENT, which holds a character daukle/cmake refuses in a'
-                         .. ' generated file', name, value)
-  elseif holds_a_path_into(value, reply, root) then
-    return string.format('sets %s in ENVIRONMENT to a path in the project or its build, "%s", which daukle/cmake'
-                         .. ' does not carry', name, value)
-  elseif names_the_project_root(value, root) then
-    return string.format('sets %s in ENVIRONMENT to "%s", which holds the text of the project root, and daukle'
-                         .. ' refuses a generated file that names it', name, value)
-  end
-  return nil
-end
-
---- A test's `ENVIRONMENT` as `{ name, value }` pairs sorted by name, and a blocker for an assignment
---- `daukle/cmake` cannot write.
-local function environment_of(test, reply, root, blockers)
-  local variables, seen = {}, {}
-  for _, assignment in ipairs(list_of(test, "ENVIRONMENT")) do
-    local name, value = string.match(assignment, "^([%a_][%w_]*)=(.*)$")
-    local why = environment_why(assignment, name, value, seen, reply, root)
-    if why ~= nil then
-      blockers[#blockers + 1] = blocker(test, why)
-    else
-      seen[string.upper(name)] = true
-      variables[#variables + 1] = { name = name, value = value }
-    end
-  end
-  table.sort(variables, function(left, right) return left.name < right.name end)
-  return variables
-end
-
 local function refused_in_path(text, refuse)
   if not values.escapes_cmake(text) then return false end
   refuse('passes "' .. text .. '", which holds a character daukle/cmake refuses in a generated file')
@@ -230,23 +190,67 @@ local function artifact_why(file, target, reply)
   return string.format('passes "%s", a file of the target %s other than the one it builds', file, target.name)
 end
 
---- Why an argument naming a place in the build cannot be carried as `{ build }`, else nil.
---- @param writes what `trace.scan` found the read's configure wrote, nil for the generated build
-local function build_place_why(text, in_build, writes)
-  local written = writes ~= nil and trace.uncarried_write_at(writes, in_build) or nil
-  if written == nil then return nil end
-  if written == in_build then
-    return string.format('passes "%s", which the configure writes and the generated build does not', text)
+local MOVED_ADVICE = "; give it a file of its own"
+
+--- Why a place of the project may miss a CMake file the migration moves aside, as the end of a sentence, else nil.
+local function moved_why(relative, understood)
+  for _, file in ipairs(understood.moved) do
+    if relative == file then return "is a CMake file the migration removes" .. MOVED_ADVICE end
   end
-  return string.format('passes "%s", which holds "%s", a file the configure writes and the generated build does not',
-                       text, written)
+  for _, file in ipairs(understood.moved) do
+    if relative == "." or string.sub(file, 1, #relative + 1) == relative .. "/" then
+      return string.format('holds "%s", a CMake file the migration removes; name the files it needs', file)
+    end
+  end
+  return nil
+end
+
+--- Why the project directory or build a path lies in does not hold after the migration what it held before, as the
+--- end of a sentence, else nil.
+--- @param path absolute
+local function place_why(path, understood)
+  local in_build = plan.build_relative(path, understood.reply.build_root, understood.reply.build_root)
+  if in_build ~= nil then return build_tree.why_not_the_same(in_build == "." and "" or in_build, understood) end
+  local relative = plan.project_relative(path, understood.root, understood.root)
+  return relative ~= nil and moved_why(relative, understood) or nil
+end
+
+--- Why a word that names a file by its place in the test's working directory cannot be carried, else nil.
+local function relative_why(word, directory, understood)
+  if word == "" or string.sub(word, 1, 1) == "-" or plan.is_absolute(word) then return nil end
+  local path = plan.absolute(word, directory)
+  local target = target_holding(path, understood.reply)
+  if target ~= nil then
+    return string.format('is a file of the target %s, which the generated build may place elsewhere; name it with'
+                         .. " $<TARGET_FILE:%s>", target.name, target.name)
+  end
+  local in_project = plan.project_relative(path, understood.root, understood.root) ~= nil
+  if not in_project and string.find(word, "..", 1, true) ~= nil then
+    return "lies outside the project; keep it in the project"
+  end
+  return place_why(path, understood)
+end
+
+--- Why a value `daukle/cmake` writes as text would mean something else on another machine or in the new build, as
+--- the end of a sentence, else nil.
+--- @param directory the working directory of the test or run target, absolute
+local function text_why(text, directory, understood)
+  if names_the_project_root(text, understood.root) then
+    return "holds the path of the project, which only a whole argument or the part after NAME= may; pass each path on"
+           .. " its own"
+  end
+  local path = host_paths.first_in(text, understood.found)
+  if path ~= nil then
+    return string.format('names "%s", a path of this machine; have the test find it, or keep it in the project', path)
+  end
+  return relative_why(text, directory, understood)
+         or relative_why(string.match(text, "^[^=]+=(.+)$") or "", directory, understood)
 end
 
 --- A configured argument naming a place, as `daukle/cmake` declares one: `{ target }` for a target's file,
 --- `{ build }` or `{ path }`, else nil.
 --- @param refuse function(why), called for what the argument holds that cannot be carried
---- @param writes what `trace.scan` found the read's configure wrote, nil for the generated build
-local function place_of(text, reply, root, refuse, writes)
+local function place_of(text, reply, root, refuse)
   if not plan.is_absolute(text) then return nil end
   local target = target_holding(text, reply)
   if target ~= nil then
@@ -257,12 +261,10 @@ local function place_of(text, reply, root, refuse, writes)
   local in_build = build_relative(text, reply.build_root)
   if in_build ~= nil then
     if refused_in_path(in_build, refuse) then return nil end
-    local why = build_place_why(text, in_build, writes)
-    if why ~= nil then refuse(why) end
     return { build = in_build .. (string.match(text, "[/\\]$") ~= nil and "/" or "") }
   end
   if is_build_root(text, reply.build_root) then
-    refuse('passes "' .. text .. '", which lies in the old build')
+    refuse('passes "' .. text .. '", which lies in the old build; name a directory in it')
     return nil
   end
   local relative = plan.project_relative(text, reply.source_root, root)
@@ -271,109 +273,162 @@ local function place_of(text, reply, root, refuse, writes)
   return { path = relative }
 end
 
---- @implNote every other absolute argument is text: `/W4` and `/dev/null` start with a `/` too.
-local function refused_as_a_tool(path, reply, refuse)
-  if not machine_files.is_tool(path, reply) then return false end
-  refuse('passes "' .. path .. '", a tool of this machine')
-  return true
+--- The absolute path of a place, else nil for a target's file.
+local function path_of(place, reply, root)
+  if place.build ~= nil then return plan.absolute(place.build, plan.normalised(reply.build_root)) end
+  if place.path ~= nil then return plan.absolute(place.path, plan.normalised(root)) end
+  return nil
+end
+
+local function count_of_roots(text, root)
+  local folded, wanted = string.lower((string.gsub(text, "\\", "/"))), string.lower(plan.normalised(root))
+  local count, from = 0, 1
+  while true do
+    local start, stop = string.find(folded, wanted, from, true)
+    if start == nil then return count end
+    count, from = count + 1, stop + 1
+  end
 end
 
 --- A configured argument as `daukle/cmake` declares one: a string, or a place with an optional prefix, such as
 --- `-DTOOL=` before a target's file.
+--- @implNote one argument holding two paths of the project, as `a|b`, has no form of its own and stays text.
 --- @param refuse function(why), called for what the argument holds that cannot be carried
---- @param writes what `trace.scan` found the read's configure wrote, nil for the generated build
-local function argument_of(text, reply, root, refuse, writes)
-  local whole = place_of(text, reply, root, refuse, writes)
+local function carried_argument(text, reply, root, refuse)
+  if count_of_roots(text, root) > 1 then return text end
+  local whole = place_of(text, reply, root, refuse)
   if whole ~= nil then return whole end
-  if refused_as_a_tool(text, reply, refuse) then return text end
   local prefix, rest = string.match(text, "^([^=]+=)(.+)$")
   if prefix ~= nil and not values.escapes_cmake(prefix) then
-    local place = place_of(rest, reply, root, refuse, writes)
+    local place = place_of(rest, reply, root, refuse)
     if place ~= nil then
       place.prefix = prefix
       return place
     end
-    if refused_as_a_tool(rest, reply, refuse) then return text end
   end
-  refused_in_path(text, refuse)
   return text
 end
 
-local function holds_or_is(directory, path)
-  return directory == "." or path == directory or string.sub(path, 1, #directory + 1) == directory .. "/"
-end
-
---- Whether CMake runs a project's script with `-P`, which configures no project itself.
-local function runs_a_script(args)
-  for index, argument in ipairs(args) do
-    local script = args[index + 1]
-    if argument == "-P" and type(script) == "table" and script.path ~= nil and script.prefix == nil then return true end
+--- A configured argument as `daukle/cmake` declares one, once everything it names is understood.
+--- @param refuse function(why), called for what the argument holds that cannot be carried
+--- @param directory the working directory it is given in, absolute
+--- @param understood what the read knows of the old build, nil for the generated build
+--- @param reads_its_directories whether what runs is judged by what it does with a directory, as a CMake script is
+local function argument_of(text, reply, root, refuse, directory, understood, reads_its_directories)
+  local argument = carried_argument(text, reply, root, refuse)
+  if type(argument) == "string" then
+    local why = understood ~= nil and text_why(text, directory, understood) or nil
+    if why ~= nil then
+      refuse(string.format('passes "%s", which %s', text, why))
+    else
+      refused_in_path(text, refuse)
+    end
+    return argument
   end
-  return false
+  local path = understood ~= nil and path_of(argument, reply, root) or nil
+  local why = path ~= nil and place_why(path, understood) or nil
+  if why ~= nil and not (reads_its_directories and argument.path ~= nil and string.find(why, "^holds") ~= nil) then
+    refuse(string.format('passes "%s", which %s', text, why))
+  end
+  return argument
 end
 
---- Why the way a test runs CMake cannot be carried, else nil.
-local function mode_why(args)
+--- The working directory a test or run target runs in, absolute.
+local function absolute_directory(directory, reply)
+  return directory == nil and plan.normalised(reply.build_root) or plan.absolute(directory, reply.build_root)
+end
+
+--- Why a test or run target cannot run in a directory of the build, else nil.
+--- @param directory absolute
+local function directory_why(directory, understood)
+  local in_build = plan.build_relative(directory, understood.reply.build_root, understood.reply.build_root)
+  if in_build == nil then return nil end
+  local why = build_tree.why_not_run_in(in_build == "." and "" or in_build, understood)
+  return why ~= nil and string.format('runs in "%s", which %s', directory, why) or nil
+end
+
+--- Why one `ENVIRONMENT` assignment cannot be carried, else nil.
+--- @implNote a path into the project or the read's build would be carried as the literal path of the migration's
+--- own read, as a test argument into the old build would be, so it blocks.
+local function environment_why(assignment, name, value, seen, reply, root, directory, understood)
+  if name == nil then
+    return string.format('sets ENVIRONMENT to "%s", which is not a NAME=value daukle/cmake writes', assignment)
+  elseif seen[string.upper(name)] then
+    return string.format("sets %s twice in ENVIRONMENT, and daukle/cmake gives a test each variable once", name)
+  elseif holds_a_path_into(value, reply, root) then
+    return string.format('sets %s in ENVIRONMENT to a path in the project or its build, "%s", which daukle/cmake'
+                         .. ' does not carry', name, value)
+  elseif names_the_project_root(value, root) then
+    return string.format('sets %s in ENVIRONMENT to "%s", which holds the text of the project root, and daukle'
+                         .. ' refuses a generated file that names it', name, value)
+  end
+  local why = understood ~= nil and text_why(value, directory, understood) or nil
+  if why ~= nil then return string.format('sets %s in ENVIRONMENT to "%s", which %s', name, value, why) end
+  if not values.escapes_cmake(value) then return nil end
+  return string.format('sets %s to "%s" in ENVIRONMENT, which holds a character daukle/cmake refuses in a generated'
+                       .. " file", name, value)
+end
+
+--- A test's `ENVIRONMENT` as `{ name, value }` pairs sorted by name, and a blocker for an assignment
+--- `daukle/cmake` cannot write.
+local function environment_of(test, reply, root, blockers, directory, understood)
+  local variables, seen = {}, {}
+  for _, assignment in ipairs(list_of(test, "ENVIRONMENT")) do
+    local name, value = string.match(assignment, "^([%a_][%w_]*)=(.*)$")
+    local why = environment_why(assignment, name, value, seen, reply, root, directory, understood)
+    if why ~= nil then
+      blockers[#blockers + 1] = blocker(test, why)
+    else
+      seen[string.upper(name)] = true
+      variables[#variables + 1] = { name = name, value = value }
+    end
+  end
+  table.sort(variables, function(left, right) return left.name < right.name end)
+  return variables
+end
+
+--- An argument as a CMake script sees it.
+local function word_of(argument, reply, root)
+  if type(argument) ~= "table" then return { text = argument, followed = true, raw = argument } end
+  local text = argument.target ~= nil and cmake_scripts.built_program(argument.target) or path_of(argument, reply, root)
+  return { text = (argument.prefix or "") .. text, followed = true, raw = text }
+end
+
+--- The project script CMake runs with `-P`, absolute, else nil.
+local function script_run_by(words, directory)
+  for index, word in ipairs(words) do
+    if word.text == "-P" and words[index + 1] ~= nil then return plan.absolute(words[index + 1].text, directory) end
+  end
+  return nil
+end
+
+--- Why a test running CMake cannot be carried, else nil: it runs a `-E` command that starts no other program, or a
+--- script with `-P` that, with every script it includes or runs, can be followed and needs no CMake file the
+--- migration removes.
+--- @param directory the test's working directory, absolute
+--- @param understood what the read knows of the old build, nil for the generated build
+local function cmake_run_why(args, reply, root, directory, understood)
   if args[1] == "-E" then
     if cmake_scripts.is_self_contained_command(args[2]) then return nil end
     return string.format("runs CMake with -E %s, which may run another program",
                          type(args[2]) == "string" and args[2] or "and no command")
   end
-  if runs_a_script(args) then return nil end
-  return "runs CMake on a project rather than a script with -P or a command with -E, and the migration removes"
-         .. " the project's CMake files"
-end
-
-local function file_name_of(path)
-  return string.match(path, "([^/]+)$") or path
-end
-
---- Why the project scripts a test's arguments name might read a removed file, else nil.
---- @param read_source function(relative) -> the text of a project file, or nil when it has none
-local function script_why(args, removed, read_source)
-  if read_source == nil then return nil end
-  for index, argument in ipairs(args) do
-    if type(argument) == "table" and argument.path ~= nil
-       and (args[index - 1] == "-P" or string.match(argument.path, "%.cmake$") ~= nil) then
-      local text = read_source(argument.path)
-      if text == nil then return string.format('runs the script "%s", which the migration cannot read', argument.path) end
-      if cmake_scripts.configures_a_project(text) then
-        return string.format('runs the script "%s", which configures or builds a project', argument.path)
-      end
-      for _, file in ipairs(removed) do
-        if string.find(text, file_name_of(file), 1, true) ~= nil then
-          return string.format('runs the script "%s", which names "%s", a CMake file the migration removes',
-                               argument.path, file)
-        end
-      end
-    end
+  local words = {}
+  for index, argument in ipairs(args) do words[index] = word_of(argument, reply, root) end
+  local script = script_run_by(words, directory)
+  if script == nil then
+    return "runs CMake on a project rather than a script with -P or a command with -E, and the migration removes"
+           .. " the project's CMake files; build the project as a run of its own, not as a test"
   end
-  return nil
-end
-
---- Why a test running CMake cannot be carried, else nil: it runs a project's script with `-P` or a `-E` command
---- that starts no other program, no argument is a CMake file the migration removes, and a script given a
---- directory holding one neither configures a project nor names one of those files.
---- @implNote CMake run on a directory configures that project's `CMakeLists.txt`, which the migration removes; a
---- script reaching a removed file through a script it includes, or by a name it builds, is not caught.
---- @param read_source function(relative) -> the text of a project file, or nil when it has none
-local function cmake_run_why(args, reply, root, read_source)
-  local unsupported_mode = mode_why(args)
-  if unsupported_mode ~= nil then return unsupported_mode end
-  local removed = migrate_owned.removed_cmake_files(reply, root)
-  local reaches_a_directory = false
-  for _, argument in ipairs(args) do
-    if type(argument) == "table" and argument.path ~= nil then
-      for _, file in ipairs(removed) do
-        if argument.path == file then
-          return string.format('runs CMake with "%s", a CMake file the migration removes', file)
-        end
-        reaches_a_directory = reaches_a_directory or holds_or_is(argument.path, file)
-      end
-    end
-  end
-  if not reaches_a_directory then return nil end
-  return script_why(args, removed, read_source)
+  if understood == nil then return nil end
+  local given, uncertain = cmake_scripts.definitions_in(words)
+  local why, inside = cmake_scripts.why_of_script(script, {
+    root = plan.normalised(root), moved = understood.moved, directory = directory, read_source = understood.read_source,
+    given = given, uncertain = uncertain, followed = { count = 0 } })
+  if why == nil then return nil end
+  local name = plan.project_relative(script, root, root) or script
+  local through = inside ~= nil and inside ~= name and string.format(' and through it "%s"', inside) or ""
+  return string.format('runs the script "%s"%s, which %s', name, through, why)
 end
 
 local function is_the_cmake(program, reply)
@@ -423,68 +478,98 @@ local function program_target_of(program, reply)
   return target.name, nil
 end
 
---- @param writes what `trace.scan` found the read's configure wrote and declared, nil for the generated build
-local function test_entry(test, reply, root, blockers, read_source, writes)
+--- What the calls that declare a test say that ctest's own list no longer does, as reasons it cannot be carried.
+local function declaration_refusals(declared, refuse)
+  if declared.directory ~= nil then
+    refuse(string.format('names the directory of a target\'s file with "%s", and the generated build may place that'
+                         .. " file elsewhere; name the file itself with $<TARGET_FILE:...>", declared.directory))
+  end
+  if declared.environment ~= nil then
+    refuse(string.format("takes %s from the environment of this machine; have the test read it when it runs",
+                         declared.environment))
+  end
+end
+
+local function property_refusals(test, refuse)
+  for _, property in ipairs(test.properties or {}) do
+    if not CARRIED_PROPERTIES[property.name] then
+      refuse("sets the test property " .. property.name .. ", which daukle/cmake does not declare")
+    end
+  end
+  if not is_one_word(test.name) then
+    refuse('is a test name daukle/cmake does not write, which holds only letters, digits, ".", "_" and "-"')
+  end
+end
+
+--- @param understood what the read knows of the old build, nil for the generated build
+local function test_entry(test, reply, root, blockers, understood)
+  local declared = understood ~= nil and understood.writes.tests[test.name] or {}
+  local own_blockers = {}
+  local function refuse(why)
+    blockers[#blockers + 1] = { construct = test.name, where = declared.where or "CMakeLists.txt", why = why,
+                                surface = TESTING_ROW }
+  end
   local runs_cmake = is_the_cmake(test.command[1], reply)
   local target, why_no_target = nil, nil
   if not runs_cmake then target, why_no_target = program_target_of(test.command[1], reply) end
   if why_no_target ~= nil then
-    blockers[#blockers + 1] = blocker(test, why_no_target)
+    refuse(why_no_target)
     return nil
   end
-  for _, property in ipairs(test.properties or {}) do
-    if not CARRIED_PROPERTIES[property.name] then
-      blockers[#blockers + 1] = blocker(test, "sets the test property " .. property.name
-                                        .. ", which daukle/cmake does not declare")
-    end
-  end
-  local function refuse(why) blockers[#blockers + 1] = blocker(test, why) end
-  if not is_one_word(test.name) then
-    refuse('is a test name daukle/cmake does not write, which holds only letters, digits, ".", "_" and "-"')
-  end
-  local target_directory = writes ~= nil and writes.test_directories[test.name] or nil
-  if target_directory ~= nil then
-    refuse(string.format('names the directory of a target\'s file with "%s", and the generated build may place that'
-                         .. ' file elsewhere', target_directory))
-  end
+  property_refusals(test, refuse)
+  declaration_refusals(declared, refuse)
+  local run_in = absolute_directory(property_of(test, "WORKING_DIRECTORY"), reply)
   local args = {}
   for index = 2, #test.command do
-    args[#args + 1] = argument_of(test.command[index], reply, root, refuse, writes)
+    args[#args + 1] = argument_of(test.command[index], reply, root, refuse, run_in, understood,
+                                  runs_cmake and test.command[2] ~= "-E")
   end
-  if runs_cmake then
-    local why = cmake_run_why(args, reply, root, read_source)
-    if why ~= nil then
-      refuse(why)
-      return nil
-    end
+  local why = runs_cmake and cmake_run_why(args, reply, root, run_in, understood) or nil
+  if why ~= nil then
+    refuse(why)
+    return nil
   end
   local directory, outside = working_directory_of(test, reply, root)
-  if outside ~= nil then blockers[#blockers + 1] = blocker(test, outside) end
+  outside = outside or (understood ~= nil and directory_why(run_in, understood) or nil)
+  if outside ~= nil then refuse(outside) end
   local will_fail = property_of(test, "WILL_FAIL")
   local entry = { name = test.name, target = target, program = runs_cmake and "cmake" or nil, args = args,
                   workingDirectory = directory,
-                  labels = names_of(test, "LABELS", blockers), timeout = timeout_of(test, blockers),
+                  labels = names_of(test, "LABELS", own_blockers), timeout = timeout_of(test, own_blockers),
                   willFail = will_fail == true or will_fail == "ON" or will_fail == "TRUE" or will_fail == "1",
                   runSerial = is_on(property_of(test, "RUN_SERIAL")),
                   skipReturnCode = tonumber(property_of(test, "SKIP_RETURN_CODE") or ""),
-                  environment = environment_of(test, reply, root, blockers) }
-  for key, names in pairs(name_lists_of(test, blockers)) do entry[key] = names end
-  for key, expressions in pairs(expressions_of(test, root, blockers)) do entry[key] = expressions end
+                  environment = environment_of(test, reply, root, own_blockers, run_in, understood) }
+  for key, names in pairs(name_lists_of(test, own_blockers)) do entry[key] = names end
+  for key, expressions in pairs(expressions_of(test, root, own_blockers)) do entry[key] = expressions end
+  for _, own in ipairs(own_blockers) do refuse(own.why) end
   return entry
 end
 
 --- Every listed test as `daukle/cmake` declares one, sorted by name, and what blocks the rest.
 --- @return tests, blockers
---- @param read_source function(relative) -> the text of a project file, or nil when it has none
---- @param writes what `trace.scan` found the read's configure wrote and declared, nil for the generated build
-local function of(listed_tests, reply, root, read_source, writes)
+--- @param understood what the read knows of the old build, nil for the generated build: `{ reply, root, writes, left,
+--- found, moved, read_source }`, the last a function(relative) -> the text of a project file, or nil
+local function of(listed_tests, reply, root, understood)
   local tests, blockers = {}, {}
   for _, test in ipairs(listed_tests) do
-    local entry = test_entry(test, reply, root, blockers, read_source, writes)
+    local entry = test_entry(test, reply, root, blockers, understood)
     if entry ~= nil then tests[#tests + 1] = entry end
   end
   table.sort(tests, function(left, right) return left.name < right.name end)
   return tests, blockers
+end
+
+--- Every value the listed tests are run with, for the host to say which are paths of its own.
+local function texts_of(listed_tests)
+  local texts = {}
+  for _, test in ipairs(listed_tests) do
+    for index = 2, #(test.command or {}) do texts[#texts + 1] = test.command[index] end
+    for _, assignment in ipairs(list_of(test, "ENVIRONMENT")) do
+      texts[#texts + 1] = string.match(assignment, "=(.*)$") or assignment
+    end
+  end
+  return texts
 end
 
 local PLACE_SPELLINGS = { build = "build:", path = "project:", target = "target:" }
@@ -562,6 +647,7 @@ local function manifest_entries(tests)
   return entries
 end
 
-return { listed = listed, needs_build = needs_build, of = of, plan_line = plan_line,
-         manifest_entries = manifest_entries, argument_of = argument_of, directory_of = directory_of,
+return { listed = listed, needs_build = needs_build, of = of, texts_of = texts_of, plan_line = plan_line,
+         manifest_entries = manifest_entries, argument_of = argument_of, directory_why = directory_why,
+         directory_of = directory_of,
          plan_words = plan_words }

@@ -1,2 +1,2 @@
 drives: sets CC in ENVIRONMENT to "
-", a tool of this machine
+", a path of this machine

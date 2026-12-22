@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 project(holding LANGUAGES C)
 add_subdirectory(siblings/other)
+add_subdirectory(siblings/submodule)
 add_executable(app main.c)
 target_link_libraries(app PRIVATE other)

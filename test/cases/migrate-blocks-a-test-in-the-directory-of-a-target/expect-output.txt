@@ -1,0 +1,5 @@
+given: passes "--in=
+which the target tool builds and the generated build may place elsewhere; name the file with $<TARGET_FILE:tool>
+inside: runs in "
+/out", which holds "out/
+property: names the directory of a target's file with "$<TARGET_FILE_DIR:tool>"

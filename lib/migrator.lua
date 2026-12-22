@@ -69,7 +69,7 @@ local function run_with(provision)
     else
       notes[#notes + 1] = nested_project_note(context, translated)
     end
-    local owned, foreign_directories = migrate_owned.of(context, reply, root)
+    local owned, foreign_directories = migrate_owned.of(context, read.moved, read.run_root, read.found)
     local blockers = migrate_blockers.foreign_directory_blockers(foreign_directories)
     append(blockers, migrate_blockers.of(reply, root, translated, read.writes, read.run_targets, read.fetched))
     append(blockers, read.fetched.blockers)

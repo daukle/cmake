@@ -486,7 +486,8 @@ local function foreign_directory_blockers(directories)
   local out = {}
   for _, directory in ipairs(directories) do
     out[#out + 1] = blocker(directory, "CMakeLists.txt", "is another repository, and daukle/cmake does not yet carry"
-                            .. " one as a dependency", DEPENDENCIES_ROW)
+                            .. " one as a dependency; migrate the project without it, or once [sources] can name it",
+                            DEPENDENCIES_ROW)
   end
   return out
 end

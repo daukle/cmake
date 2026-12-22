@@ -1,2 +1,2 @@
 compiles: passes "
-", a tool of this machine
+", a path of this machine

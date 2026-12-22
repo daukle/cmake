@@ -1,0 +1,1 @@
+set(SHARED 1)
