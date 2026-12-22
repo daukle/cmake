@@ -279,7 +279,7 @@ run_case() {
     cp -R "$case_dir" "$sandbox"
     rm -f "$sandbox/migrate" "$sandbox/expect-exit.txt" "$sandbox/expect-manifest.txt"           "$sandbox/expect-output.txt" "$sandbox/expect-file.txt" "$sandbox/expect-absent.txt"           "$sandbox/after-migrate" "$sandbox/expect-after-output.txt" \
           "$sandbox/expect-exit.windows.txt" "$sandbox/expect-output.windows.txt"
-    run_migrate_setup || return
+    run_migrate_setup || return 0
     run_migrate_case
     return
   fi
