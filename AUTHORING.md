@@ -635,10 +635,15 @@ once the result is proved (`D-280`; the design is `docs`' `superpowers/specs/202
    `cmake:plan.clean-copy`, which only a migration runs). A new directory in the system's temporary one gets what the
    project keeps: in a git tree the files git tracks, as they are on disk, and otherwise every file but those of a
    build; never the CMake files that move aside, and nothing of the old build or of daukle's own directory but the
-   generated `CMakeLists.txt`. That copy is configured and built, and every test of the manifest runs there. A test
-   that fails is run in the old build too; one that passed there ends the migration with exit `4`, named with what it
-   could not find, and nothing moves. The copy is deleted either way, and no option skips it. It costs one run of
-   the tests, since the generated build is built in the copy alone, and one of the old tests that fail or are skipped.
+   generated `CMakeLists.txt`. When git is missing or does not answer for a project that has a `.git`, every file is
+   copied and a line says so. A source the manifest names and the copy lacks ends the migration, since `file(GLOB)`
+   would pass over it. That copy is configured and built, and every test of the manifest runs there, in the order the
+   project declares them. When one fails, every test of the old build runs too, because one may need what an earlier
+   one left; one that passed there ends the migration with exit `4`, named with what it could not find, and nothing
+   moves. The copy is deleted either way, and one a killed migration left goes with the next. No option skips this.
+   **So a migration runs the project's tests, and after a failure a second time in the project's own old build**: a
+   test that changes something outside its folder does it then as well. The generated build is built in the copy alone,
+   so what is added is one run of the tests.
 
 The old CMake files then move to `build/daukle/migrate/old`.
 
@@ -671,8 +676,8 @@ tree, a file the configure writes into the source tree.
 a link that leads out of the project, blocks once by name, because such a directory cannot yet be carried as a
 dependency. The project's own `.git` does not count.
 
-Exit codes: `0` migrated and proved, `3` blocked, `4` not proved, `daukle.toml` left to look at and nothing moved, `1`
-the read failed.
+Exit codes: `0` migrated and proved, `3` blocked, `4` not proved, `1` the read failed. After a `4` nothing has moved and
+`daukle.toml` is left to look at; delete it before trying again.
 
 ## Limits
 
