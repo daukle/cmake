@@ -1,5 +1,0 @@
-CMakeLists.txt:7: opens: runs in "
-", which holds "in.txt", a file the configure writes and the generated build does not; run the test in a directory of its own
-names: passes "in.txt", which the configure writes and the generated build does not
-inside: runs in "
-/run", which holds "run/own.txt"

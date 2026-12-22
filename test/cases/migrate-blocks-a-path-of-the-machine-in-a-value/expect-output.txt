@@ -2,5 +2,5 @@ glued: passes "-I
 worded: passes "
 directory: passes "
 search: sets SEARCH in ENVIRONMENT to "here:
-, a path of this machine; have the test find it, or keep it in the project
+, a path of this machine: it exists here, and another machine may not have it or may answer otherwise; have the test find it
 user: takes $ENV{DAUKLE_NO_SUCH_VARIABLE} from the environment of this machine; have the test read it when it runs

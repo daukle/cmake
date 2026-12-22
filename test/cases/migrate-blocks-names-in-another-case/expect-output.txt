@@ -1,0 +1,3 @@
+copied: passes "
+/Data/IN.txt", which the configure writes and the generated build does not
+/cmakelists.TXT", which is a CMake file the migration removes

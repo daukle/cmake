@@ -1,0 +1,3 @@
+reads: passes "
+/data/in.txt", which lies behind "data", which the configure makes and the generated build does not
+run-it: is a UTILITY target

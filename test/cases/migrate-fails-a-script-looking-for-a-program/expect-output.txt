@@ -1,0 +1,1 @@
+a clean copy of the migrated project fails the test "looks", which passes before the migration; it names "out/app

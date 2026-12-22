@@ -23,16 +23,23 @@ local EXPRESSION_PROPERTIES = {
 }
 for _, list in ipairs(NAME_LIST_PROPERTIES) do CARRIED_PROPERTIES[list.property] = true end
 
+local function with_another_root(text, from, to)
+  local literal = string.gsub(from, "%p", "%%%0")
+  return (string.gsub(text, literal, (string.gsub(to, "%%", "%%%%"))))
+end
+
 --- ctest's own description of every test a configured build declares.
 --- @implNote ctest writes what it finds wrong with a regular expression to its output before the description.
 --- @param build_dir the build directory, relative to the directory ctest runs in
-local function listed(ctest, build_dir, configuration)
+--- @param moved `{ from, to }`, the project's root in that build and the one to name instead, nil for the build's own
+local function listed(ctest, build_dir, configuration, moved)
   local result = daukle.exec(ctest, { "--show-only=json-v1", "--test-dir", build_dir, "-C", configuration },
                              { capture = true, check = false })
   local listing = string.match("\n" .. (result.stdout or ""), "\n({.*)$")
   if result.code ~= 0 or listing == nil then
     error("ctest could not list the tests of " .. build_dir .. ":\n" .. (result.stderr or ""), 0)
   end
+  if moved ~= nil then listing = with_another_root(listing, moved.from, moved.to) end
   return daukle.json_parse(listing).tests or {}
 end
 
@@ -193,12 +200,14 @@ end
 local MOVED_ADVICE = "; give it a file of its own"
 
 --- Why a place of the project may miss a CMake file the migration moves aside, as the end of a sentence, else nil.
+--- @implNote compared in lower case, because some disks fold it and a folded comparison only ever blocks more.
 local function moved_why(relative, understood)
+  relative = string.lower(relative)
   for _, file in ipairs(understood.moved) do
-    if relative == file then return "is a CMake file the migration removes" .. MOVED_ADVICE end
+    if relative == string.lower(file) then return "is a CMake file the migration removes" .. MOVED_ADVICE end
   end
   for _, file in ipairs(understood.moved) do
-    if relative == "." or string.sub(file, 1, #relative + 1) == relative .. "/" then
+    if relative == "." or string.sub(string.lower(file), 1, #relative + 1) == relative .. "/" then
       return string.format('holds "%s", a CMake file the migration removes; name the files it needs', file)
     end
   end
@@ -241,7 +250,8 @@ local function text_why(text, directory, understood)
   end
   local path = host_paths.first_in(text, understood.found)
   if path ~= nil then
-    return string.format('names "%s", a path of this machine; have the test find it, or keep it in the project', path)
+    local cmake_root = understood.reply.cache.CMAKE_ROOT
+    return host_paths.why_of(path, cmake_root ~= nil and plan.normalised(cmake_root) or nil)
   end
   return relative_why(text, directory, understood)
          or relative_why(string.match(text, "^[^=]+=(.+)$") or "", directory, understood)
@@ -338,12 +348,13 @@ local function absolute_directory(directory, reply)
   return directory == nil and plan.normalised(reply.build_root) or plan.absolute(directory, reply.build_root)
 end
 
---- Why a test or run target cannot run in a directory of the build, else nil.
+--- Why a program cannot run in a directory of the build, else nil.
 --- @param directory absolute
-local function directory_why(directory, understood)
+--- @param why_not a function of `build_tree`
+local function why_not_there(directory, understood, why_not)
   local in_build = plan.build_relative(directory, understood.reply.build_root, understood.reply.build_root)
   if in_build == nil then return nil end
-  local why = build_tree.why_not_run_in(in_build == "." and "" or in_build, understood)
+  local why = why_not(in_build == "." and "" or in_build, understood)
   return why ~= nil and string.format('runs in "%s", which %s', directory, why) or nil
 end
 
@@ -385,6 +396,18 @@ local function environment_of(test, reply, root, blockers, directory, understood
   end
   table.sort(variables, function(left, right) return left.name < right.name end)
   return variables
+end
+
+--- Why a run target cannot run in a directory of the build, else nil.
+--- @implNote nothing runs it before the migration ends, so a file it may open there by a name of its own blocks.
+local function directory_why(directory, understood)
+  return why_not_there(directory, understood, build_tree.why_not_run_in)
+end
+
+--- Why a test cannot run in a directory of the build, else nil.
+--- @implNote a file it may open there is left to the clean copy, which runs the test without it.
+local function target_place_why(directory, understood)
+  return why_not_there(directory, understood, build_tree.why_not_beside_a_target)
 end
 
 --- An argument as a CMake script sees it.
@@ -530,7 +553,7 @@ local function test_entry(test, reply, root, blockers, understood)
     return nil
   end
   local directory, outside = working_directory_of(test, reply, root)
-  outside = outside or (understood ~= nil and directory_why(run_in, understood) or nil)
+  outside = outside or (understood ~= nil and target_place_why(run_in, understood) or nil)
   if outside ~= nil then refuse(outside) end
   local will_fail = property_of(test, "WILL_FAIL")
   local entry = { name = test.name, target = target, program = runs_cmake and "cmake" or nil, args = args,

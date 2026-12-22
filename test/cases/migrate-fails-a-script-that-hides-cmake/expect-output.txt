@@ -1,0 +1,1 @@
+a clean copy of the migrated project fails the test "looped" and 1 more, which passes before the migration; it names "CMakeLists.txt", a CMake file the migration removes

@@ -515,4 +515,30 @@ local function of(reply, root, translated, writes, run_targets, fetched)
   return out
 end
 
-return { of = of, foreign_directory_blockers = foreign_directory_blockers }
+--- The keys whose paths into the old build `include_blockers` reports with the call that wrote what they hold.
+local INCLUDE_KEYS = { includes = true, systemIncludes = true }
+
+--- @implNote a path the translation takes from the old build reads as one of the project, because the read's build lies
+--- inside it, and it works until that directory is deleted.
+local function add_scratch_paths(value, construct, derived, out)
+  if type(value) == "table" then
+    for key, item in pairs(value) do
+      if not INCLUDE_KEYS[key] then add_scratch_paths(item, value.name or construct, derived, out) end
+    end
+  elseif type(value) == "string" and string.find(string.lower(value), string.lower(derived), 1, true) ~= nil then
+    out[#out + 1] = blocker(construct, "CMakeLists.txt", string.format('names "%s", which lies in the old build; keep'
+                            .. " the file in the project", value), LOGIC_ROW)
+  end
+end
+
+--- What blocks a manifest that names a path of the migration's own directory.
+--- @param derived that directory, relative to the project
+local function scratch_path_blockers(config, derived)
+  local out = {}
+  add_scratch_paths(config, "manifest", derived, out)
+  table.sort(out, function(left, right) return left.why < right.why end)
+  return out
+end
+
+return { of = of, scratch_path_blockers = scratch_path_blockers,
+         foreign_directory_blockers = foreign_directory_blockers }

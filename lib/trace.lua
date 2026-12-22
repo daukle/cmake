@@ -473,12 +473,12 @@ end
 
 local BUILD_STEPS = { PRE_BUILD = true, PRE_LINK = true, POST_BUILD = true }
 
+--- @implNote CMake runs a command that names no step after the build.
 local function record_build_command(state, args, where)
-  if args[1] ~= "TARGET" or args[2] == nil then return end
+  if args[1] ~= "TARGET" or args[2] == nil or state.build_commands[args[2]] ~= nil then return end
+  state.build_commands[args[2]] = { step = "POST_BUILD", where = where }
   for _, argument in ipairs(args) do
-    if BUILD_STEPS[argument] then
-      state.build_commands[args[2]] = state.build_commands[args[2]] or { step = argument, where = where }
-    end
+    if BUILD_STEPS[argument] then state.build_commands[args[2]].step = argument end
   end
 end
 
@@ -724,7 +724,11 @@ local function scan(trace_text, roots)
     elseif TRACED[command] or FETCH_COMMANDS[command] then
       local entry = daukle.json_parse(line)
       local from_relative = counted_source(entry, state.project, state.build)
-      if from_relative ~= nil then visit(entry, from_relative, roots, state, order, scope, listfile) end
+      if from_relative ~= nil then
+        visit(entry, from_relative, roots, state, order, scope, listfile)
+      elseif command == "add_custom_command" then
+        record_build_command(state, entry.args or {}, plan.normalised(entry.file or ""))
+      end
     end
   end
   local written, configured = {}, {}

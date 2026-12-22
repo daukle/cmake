@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(understood LANGUAGES C)
+enable_testing()
+add_executable(app main.c)
+add_test(NAME looped COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK=${PROJECT_BINARY_DIR}/looped -P ${PROJECT_SOURCE_DIR}/test/looped.cmake)
+add_test(NAME wrapped COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK=${PROJECT_BINARY_DIR}/wrapped -P ${PROJECT_SOURCE_DIR}/test/wrapped.cmake)

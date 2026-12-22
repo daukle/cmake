@@ -107,4 +107,15 @@ local function first_in(text, found)
   return nil
 end
 
-return { found_among = found_among, first_in = first_in }
+--- What to say of a path of this machine, as the end of a sentence.
+--- @param cmake_root where CMake keeps its own modules, nil when unknown
+local function why_of(path, cmake_root)
+  if cmake_root ~= nil and string.sub(plan.normalised(path), 1, #cmake_root + 1) == cmake_root .. "/" then
+    return string.format('names "%s", a file of CMake\'s own, which a module put there; daukle/cmake does not carry'
+                         .. " what that module declares", path)
+  end
+  return string.format('names "%s", a path of this machine: it exists here, and another machine may not have it or may'
+                       .. " answer otherwise; have the test find it, or keep it in the project", path)
+end
+
+return { why_of = why_of, found_among = found_among, first_in = first_in }

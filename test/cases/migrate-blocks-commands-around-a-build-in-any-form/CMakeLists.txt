@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(understood LANGUAGES C)
+enable_testing()
+add_executable(app main.c)
+add_executable(other main.c)
+include(${PROJECT_SOURCE_DIR}/../after-a-build.cmake)
+after_a_build(other)
+add_custom_command(TARGET app COMMAND ${CMAKE_COMMAND} -E echo built)

@@ -128,7 +128,7 @@ local function read(context, provision)
   local reply = file_api.read_reply(read_dir_in_project, BUILD_TYPE)
   local root = instance_root_of(reply)
   local writes = writes_of(context, reply, root, read_dir_in_project)
-  local left = build_tree.files_left(read_dir_in_project, writes)
+  local left, empty_directories = build_tree.files_left(read_dir_in_project, writes)
   local run_root = plan.normalised(reply.source_root .. "/" .. climb_of(context.dir))
   local implicit_includes = {}
   for _, directory in ipairs(reply.implicit_includes) do implicit_includes[plan.normalised(directory)] = true end
@@ -144,13 +144,14 @@ local function read(context, provision)
   local found = host_paths.found_among(cmake, derived_of(context), texts,
                                        migrate_owned.directories_to_resolve(context, moved, run_root))
   local understood = { reply = reply, root = root, writes = writes, left = left, found = found, moved = moved,
+                       empty_directories = empty_directories,
                        read_source = function(relative)
                          return migrate_owned.read_project_file(within(context.dir, relative))
                        end }
   local tests, test_blockers = migrate_tests.of(listed, reply, root, understood)
   return { reply = reply, root = root, tests = tests, test_blockers = test_blockers, writes = writes, fetched = fetched,
            run_targets = migrate_run_targets.of(writes.custom_targets, reply, root, understood),
-           moved = moved, run_root = run_root, found = found,
+           left = left, empty_directories = empty_directories, moved = moved, run_root = run_root, found = found,
            read_dir = read_dir_in_project }
 end
 

@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(understood LANGUAGES C)
+enable_testing()
+add_executable(app main.c)
+file(MAKE_DIRECTORY ${PROJECT_BINARY_DIR}/results)
+add_subdirectory(test)

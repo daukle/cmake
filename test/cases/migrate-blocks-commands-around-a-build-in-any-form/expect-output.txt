@@ -1,0 +1,3 @@
+app: runs a command at POST_BUILD, which daukle/cmake does not carry yet
+other: runs a command at PRE_LINK, which daukle/cmake does not carry yet
+because 2 thing(s)
