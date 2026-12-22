@@ -1,0 +1,1 @@
+outside: is declared outside the project, and daukle/cmake does not yet carry another project as a dependency

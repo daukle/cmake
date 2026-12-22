@@ -1,0 +1,3 @@
+plugin: sets VERSION to "1.2.3", and daukle/cmake does not name a file by its version yet; remove it to migrate without one
+plugin: sets SOVERSION to "1"
+because 2 thing(s)

@@ -312,6 +312,29 @@ local function affix_blockers(target, writes, out)
   end
 end
 
+local VERSIONED = { SHARED_LIBRARY = true, EXECUTABLE = true }
+
+--- @implNote both give the file a versioned name, which for a shared library is the name a program loads it by; a
+--- static or module library ignores them.
+local function version_blockers(target, writes, out)
+  if not VERSIONED[target.type] then return end
+  local properties = properties_of(target, writes)
+  for _, name in ipairs({ "VERSION", "SOVERSION" }) do
+    if properties[name] ~= nil then
+      out[#out + 1] = blocker(target.name, properties[name].where, string.format('sets %s to "%s", and daukle/cmake'
+                              .. " does not name a file by its version yet; remove it to migrate without one", name,
+                              properties[name].value), TARGETS_ROW)
+    end
+  end
+end
+
+local function build_command_blocker(target, writes)
+  local command = writes.build_commands[target.name]
+  if command == nil then return nil end
+  return blocker(target.name, command.where, string.format("runs a command at %s, which daukle/cmake does not carry"
+                 .. " yet; have a test or a run target do its work", command.step), LOGIC_ROW)
+end
+
 local UNITY_PROPERTIES_NOT_CARRIED = { "UNITY_BUILD_CODE_BEFORE_INCLUDE", "UNITY_BUILD_CODE_AFTER_INCLUDE",
                                        "UNITY_BUILD_UNIQUE_ID", "UNITY_BUILD_RELOCATABLE",
                                        "UNITY_BUILD_FILENAME_PREFIX" }
@@ -409,6 +432,8 @@ local function target_blockers(target, reply, root, translated_entry, writes, ru
   source_blockers(target, where, reply, root, writes, out)
   visibility_blockers(target, writes, out)
   affix_blockers(target, writes, out)
+  version_blockers(target, writes, out)
+  out[#out + 1] = build_command_blocker(target, writes)
   unity_blockers(target, writes, out)
   include_blockers(target, where, reply, root, writes, out)
   imported_link_blockers(target, where, reply, out)
@@ -420,6 +445,23 @@ local function target_blockers(target, reply, root, translated_entry, writes, ru
   if translated_entry ~= nil then
     escaped_values_blockers(translated_entry, where, out)
     language_wide_flag_blockers(translated_entry, where, out)
+  end
+end
+
+--- @implNote an interface library is folded into the targets that use it, which would copy another project's
+--- settings into this one's manifest.
+local function outside_interface_blockers(reply, root, out)
+  local names = {}
+  for name, target in pairs(reply.abstract) do
+    local source = target.paths ~= nil and target.paths.source or nil
+    if source ~= nil and not target.imported and plan.project_relative(source, reply.source_root, root) == nil then
+      names[#names + 1] = name
+    end
+  end
+  table.sort(names)
+  for _, name in ipairs(names) do
+    out[#out + 1] = blocker(name, where_of(reply.abstract[name], reply, root), "is declared outside the project, and"
+                            .. " daukle/cmake does not yet carry another project as a dependency", DEPENDENCIES_ROW)
   end
 end
 
@@ -466,6 +508,7 @@ local function of(reply, root, translated, writes, run_targets, fetched)
   for _, name in ipairs(names) do
     target_blockers(reply.targets[name], reply, root, entries[name], writes, run_targets, fetched, out)
   end
+  outside_interface_blockers(reply, root, out)
   directory_include_blockers(fetched, writes, out)
   initialising_variable_blockers(writes, out)
   return out

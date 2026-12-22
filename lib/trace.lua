@@ -329,7 +329,8 @@ local CARRIED_TARGET_PROPERTIES = { C_VISIBILITY_PRESET = true, CXX_VISIBILITY_P
                                     UNITY_BUILD = true, UNITY_BUILD_BATCH_SIZE = true, UNITY_BUILD_MODE = true,
                                     UNITY_BUILD_CODE_BEFORE_INCLUDE = true, UNITY_BUILD_CODE_AFTER_INCLUDE = true,
                                     UNITY_BUILD_UNIQUE_ID = true, UNITY_BUILD_RELOCATABLE = true,
-                                    UNITY_BUILD_FILENAME_PREFIX = true, POSITION_INDEPENDENT_CODE = true }
+                                    UNITY_BUILD_FILENAME_PREFIX = true, POSITION_INDEPENDENT_CODE = true,
+                                    VERSION = true, SOVERSION = true }
 
 local function record_target_property(state, targets, name, value, where)
   if not CARRIED_TARGET_PROPERTIES[name] then return end
@@ -432,6 +433,17 @@ local function record_test_directory(state, args)
   end
 end
 
+local BUILD_STEPS = { PRE_BUILD = true, PRE_LINK = true, POST_BUILD = true }
+
+local function record_build_command(state, args, where)
+  if args[1] ~= "TARGET" or args[2] == nil then return end
+  for _, argument in ipairs(args) do
+    if BUILD_STEPS[argument] then
+      state.build_commands[args[2]] = state.build_commands[args[2]] or { step = argument, where = where }
+    end
+  end
+end
+
 local CREATING_COMMANDS = { add_library = true, add_executable = true }
 
 local function creates_a_built_target(args)
@@ -464,6 +476,8 @@ local function visit(entry, from_relative, roots, state, order, scope, listfile)
                              or { order = order, scope = scope, directory = directory_of(listfile) }
   elseif command == "add_test" and args[1] ~= nil then
     record_test_directory(state, args)
+  elseif command == "add_custom_command" then
+    record_build_command(state, args, where)
   elseif command == "project" and args[1] ~= nil then
     state.projects[args[1]] = true
   elseif command == "file" and WRITES[args[1]] then
@@ -576,7 +590,7 @@ end
 local TRACED = { file = true, configure_file = true, project = true, add_custom_target = true, set = true,
                  unset = true, option = true, cmake_dependent_option = true, list = true, string = true,
                  add_subdirectory = true, set_target_properties = true, set_property = true, add_library = true,
-                 add_executable = true, add_test = true }
+                 add_executable = true, add_test = true, add_custom_command = true }
 for command in pairs(DIRECTORY_COMMANDS) do TRACED[command] = true end
 
 local function track_block(state, command, global, order)
@@ -619,7 +633,8 @@ local function scope_of(state, line, command, file, order)
 end
 
 local function new_state(roots)
-  return { files = {}, projects = {}, sources = {}, custom_targets = {}, test_directories = {}, calls = {}, functions = {}, blocks = {},
+  return { files = {}, projects = {}, sources = {}, custom_targets = {}, test_directories = {}, build_commands = {},
+           calls = {}, functions = {}, blocks = {},
            target_properties = {}, created = {},
            fetch = { declared = {}, made_available = {}, populated = {}, sets = {}, touches = {}, reads = {},
                      writes = {}, nested_declared = {}, parent_sets = {}, directory_calls = {}, parents = {},
@@ -633,7 +648,8 @@ end
 --- `{ words, where }` by name for `add_custom_target`, its words after the name as the trace expanded them, and
 --- `target_properties` holds each target's `CARRIED_TARGET_PROPERTIES` as `{ value, where }` by property name, the
 --- last call winning, and the property a variable of `INITIALISING_VARIABLES` gave a target that set none.
---- `test_directories` holds, by test name, the generator expression an `add_test` names a target file's directory with.
+--- `test_directories` holds, by test name, the generator expression an `add_test` names a target file's directory with,
+--- and `build_commands` by target the `{ step, where }` of its first `add_custom_command(TARGET)`.
 --- `fetch` holds what FetchContent did: `declared` by lowercased name `{ name, args, where, order, conflict }`;
 --- `made_available` and `populated` as `{ names, where, order, scope, directory }` in trace order; the project's
 --- own `directory_calls` (the commands of `DIRECTORY_COMMANDS`) as `{ command, args, where, order, directory }`;
@@ -671,7 +687,8 @@ local function scan(trace_text, roots)
   state.fetch.seen = nil
   record_initialised_properties(state)
   return { written = written, configured = configured, custom_targets = state.custom_targets, fetch = state.fetch,
-           target_properties = state.target_properties, test_directories = state.test_directories }
+           target_properties = state.target_properties, test_directories = state.test_directories,
+           build_commands = state.build_commands }
 end
 
 --- The plan's line for each file a fetched project of `names` wrote, read back from the build that ran it.

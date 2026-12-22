@@ -1,0 +1,2 @@
+app: runs a command at POST_BUILD, which daukle/cmake does not carry yet; have a test or a run target do its work
+because 1 thing(s)
