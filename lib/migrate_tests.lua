@@ -279,9 +279,6 @@ local function mode_why(args)
          .. " the project's CMake files"
 end
 
---- Patterns of a CMake script that configures or builds a project, which reads the CMake files the migration removes.
-local CONFIGURING_PATTERNS = { "%-S[%s%)\"]", "%-%-build[%s%)\"]", "add_subdirectory%s*%(", "%f[%w_]project%s*%(" }
-
 local function file_name_of(path)
   return string.match(path, "([^/]+)$") or path
 end
@@ -290,14 +287,13 @@ end
 --- @param read_source function(relative) -> the text of a project file, or nil when it has none
 local function script_why(args, removed, read_source)
   if read_source == nil then return nil end
-  for _, argument in ipairs(args) do
-    if type(argument) == "table" and argument.path ~= nil and string.match(argument.path, "%.cmake$") ~= nil then
+  for index, argument in ipairs(args) do
+    if type(argument) == "table" and argument.path ~= nil
+       and (args[index - 1] == "-P" or string.match(argument.path, "%.cmake$") ~= nil) then
       local text = read_source(argument.path)
       if text == nil then return string.format('runs the script "%s", which the migration cannot read', argument.path) end
-      for _, pattern in ipairs(CONFIGURING_PATTERNS) do
-        if string.find(text, pattern) ~= nil then
-          return string.format('runs the script "%s", which configures or builds a project', argument.path)
-        end
+      if cmake_scripts.configures_a_project(text) then
+        return string.format('runs the script "%s", which configures or builds a project', argument.path)
       end
       for _, file in ipairs(removed) do
         if string.find(text, file_name_of(file), 1, true) ~= nil then

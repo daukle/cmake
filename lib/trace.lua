@@ -816,6 +816,6 @@ local function directory_state(writes, directory)
   return unknown or { carried = paths }
 end
 
-return { FILE = FILE, INITIALISING_VARIABLES = INITIALISING_VARIABLES, is_scoped_elsewhere = is_scoped_elsewhere,
+return { FILE = FILE, arguments_of = arguments_of, INITIALISING_VARIABLES = INITIALISING_VARIABLES, is_scoped_elsewhere = is_scoped_elsewhere,
          initialised_value = initialised_value, parts_of = parts_of, plan_line = plan_line, scan = scan,
          listings_of = listings_of, directory_state = directory_state, fetched_written_lines = fetched_written_lines }
