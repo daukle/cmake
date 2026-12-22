@@ -29,6 +29,23 @@ local function escapes_a_quoted_argument(value)
       or string.find(value, "%$[%w_]*{") ~= nil
 end
 
+--- One element of a `;` list inside a quoted CMake argument, whatever it holds but a newline.
+local function quoted_list_element(value)
+  return (string.gsub(value, '[\\"$;]', "\\%0"))
+end
+
+local function count_in(text, character)
+  local _, count = string.gsub(text, "%" .. character, "")
+  return count
+end
+
+--- Whether a `;` after a list element separates it from the next one.
+--- @implNote CMake splits a list neither inside an open `[` nor after a backslash, even where the backslash is
+--- itself escaped.
+local function separates_from_the_next(value)
+  return count_in(value, "[") == count_in(value, "]") and string.sub(value, -1) ~= "\\"
+end
+
 local function reject_escapes(value, key)
   if escapes_cmake(value) then
     error(string.format('"%s" may not carry a CMake metacharacter, and "%s" does:'
@@ -260,6 +277,8 @@ return {
   is_cmake_false = is_cmake_false,
   carries_a_language_wide_flag = carries_a_language_wide_flag,
   escapes_cmake = escapes_cmake,
+  quoted_list_element = quoted_list_element,
+  separates_from_the_next = separates_from_the_next,
   escapes_a_quoted_argument = escapes_a_quoted_argument,
   string_list = string_list,
   cmake_text_list = cmake_text_list,

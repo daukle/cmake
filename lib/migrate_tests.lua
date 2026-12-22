@@ -112,19 +112,35 @@ local function list_of(test, name)
   return items
 end
 
---- Each name list, and a blocker for a name `daukle/cmake` cannot write as one word.
-local function name_lists_of(test, blockers)
-  local lists = {}
-  for _, list in ipairs(NAME_LIST_PROPERTIES) do
-    lists[list.key] = list_of(test, list.property)
-    for _, name in ipairs(lists[list.key]) do
-      if string.match(name, "^[%w_%.%-]+$") == nil then
-        blockers[#blockers + 1] = blocker(test, string.format('sets %s to "%s", and daukle/cmake writes only'
-                                          .. ' names of letters, digits, ".", "_" and "-"', list.property, name))
-      end
+local function is_one_word(name)
+  return string.match(name, "^[%w_%.%-]+$") ~= nil
+end
+
+--- A property's list, and a blocker for a name in it `daukle/cmake` cannot write as one word.
+local function names_of(test, property, blockers)
+  local names = list_of(test, property)
+  for _, name in ipairs(names) do
+    if not is_one_word(name) then
+      blockers[#blockers + 1] = blocker(test, string.format('sets %s to "%s", and daukle/cmake writes only'
+                                        .. ' names of letters, digits, ".", "_" and "-"', property, name))
     end
   end
+  return names
+end
+
+local function name_lists_of(test, blockers)
+  local lists = {}
+  for _, list in ipairs(NAME_LIST_PROPERTIES) do lists[list.key] = names_of(test, list.property, blockers) end
   return lists
+end
+
+--- A test's `TIMEOUT` in seconds, nil for none, and a blocker for one the manifest refuses.
+local function timeout_of(test, blockers)
+  local timeout = tonumber(property_of(test, "TIMEOUT") or "")
+  if timeout == nil or (timeout > 0 and timeout == math.floor(timeout)) then return timeout end
+  blockers[#blockers + 1] = blocker(test, string.format('sets TIMEOUT to "%s", and daukle/cmake writes only a whole'
+                                    .. ' number of seconds above 0', tostring(timeout)))
+  return nil
 end
 
 --- Whether a folded text holds a root as a whole path: after its start or a separator of words or of a list,
@@ -352,16 +368,26 @@ local function is_on(value)
   return value == true or (type(value) == "string" and not values.is_cmake_false(value))
 end
 
+--- Why a regular expression cannot be carried, else nil.
+local function expression_why(property, expression, root)
+  if string.find(expression, "[\r\n]") ~= nil then
+    return string.format('sets %s to "%s", and daukle/cmake writes no expression holding a newline', property,
+                         expression)
+  elseif names_the_project_root(expression, root) then
+    return string.format('sets %s to "%s", which holds the text of the project root, and daukle refuses a generated'
+                         .. ' file that names it', property, expression)
+  end
+  return nil
+end
+
 --- Each regular expression list, and a blocker for an expression `daukle/cmake` cannot write.
-local function expressions_of(test, blockers)
+local function expressions_of(test, root, blockers)
   local lists = {}
   for _, list in ipairs(EXPRESSION_PROPERTIES) do
     lists[list.key] = list_of(test, list.property)
     for _, expression in ipairs(lists[list.key]) do
-      if values.escapes_cmake(expression) then
-        blockers[#blockers + 1] = blocker(test, string.format('sets %s to "%s", which holds a character'
-                                          .. ' daukle/cmake refuses in a generated file', list.property, expression))
-      end
+      local why = expression_why(list.property, expression, root)
+      if why ~= nil then blockers[#blockers + 1] = blocker(test, why) end
     end
   end
   return lists
@@ -396,6 +422,9 @@ local function test_entry(test, reply, root, blockers, read_source, target_direc
     end
   end
   local function refuse(why) blockers[#blockers + 1] = blocker(test, why) end
+  if not is_one_word(test.name) then
+    refuse('is a test name daukle/cmake does not write, which holds only letters, digits, ".", "_" and "-"')
+  end
   if target_directories[test.name] ~= nil then
     refuse(string.format('names the directory of a target\'s file with "%s", and the generated build may place that'
                          .. ' file elsewhere', target_directories[test.name]))
@@ -413,17 +442,16 @@ local function test_entry(test, reply, root, blockers, read_source, target_direc
   end
   local directory, outside = working_directory_of(test, reply, root)
   if outside ~= nil then blockers[#blockers + 1] = blocker(test, outside) end
-  local timeout = tonumber(property_of(test, "TIMEOUT") or "")
   local will_fail = property_of(test, "WILL_FAIL")
   local entry = { name = test.name, target = target, program = runs_cmake and "cmake" or nil, args = args,
                   workingDirectory = directory,
-                  labels = list_of(test, "LABELS"), timeout = timeout,
+                  labels = names_of(test, "LABELS", blockers), timeout = timeout_of(test, blockers),
                   willFail = will_fail == true or will_fail == "ON" or will_fail == "TRUE" or will_fail == "1",
                   runSerial = is_on(property_of(test, "RUN_SERIAL")),
                   skipReturnCode = tonumber(property_of(test, "SKIP_RETURN_CODE") or ""),
                   environment = environment_of(test, reply, root, blockers) }
   for key, names in pairs(name_lists_of(test, blockers)) do entry[key] = names end
-  for key, expressions in pairs(expressions_of(test, blockers)) do entry[key] = expressions end
+  for key, expressions in pairs(expressions_of(test, root, blockers)) do entry[key] = expressions end
   return entry
 end
 
@@ -458,6 +486,13 @@ local function plan_words(args)
   return words
 end
 
+--- @implNote a `;` an expression holds is spelled apart from the one between two expressions.
+local function expression_words(expressions)
+  local words = {}
+  for index, expression in ipairs(expressions) do words[index] = string.gsub(expression, ";", "\\;") end
+  return table.concat(words, ";")
+end
+
 --- The plan's line for one test, the same on both sides of the proof.
 local function plan_line(test)
   local directory = test.workingDirectory
@@ -472,7 +507,7 @@ local function plan_line(test)
     line = line .. " " .. list.key .. "=" .. table.concat(test[list.key], ";")
   end
   for _, list in ipairs(EXPRESSION_PROPERTIES) do
-    line = line .. " " .. list.key .. "=" .. table.concat(test[list.key], ";")
+    line = line .. " " .. list.key .. "=" .. expression_words(test[list.key])
   end
   line = line .. string.format(" run-serial=%s skip-return-code=%s", test.runSerial and "yes" or "no",
                                test.skipReturnCode ~= nil and string.format("%d", test.skipReturnCode) or "-")

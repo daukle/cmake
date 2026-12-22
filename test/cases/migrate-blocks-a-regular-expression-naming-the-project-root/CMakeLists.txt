@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(located LANGUAGES C)
+enable_testing()
+add_executable(app main.c)
+add_test(NAME located COMMAND app)
+set_tests_properties(located PROPERTIES PASS_REGULAR_EXPRESSION "${PROJECT_SOURCE_DIR}/main.c")

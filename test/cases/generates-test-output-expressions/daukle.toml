@@ -13,7 +13,7 @@ version = "4.4"
   [[toolchains.cmake.tests]]
   name                  = "prints"
   target                = "app"
-  passRegularExpression = ["ready", "done [0-9]+"]
+  passRegularExpression = ["ready", "done [0-9]+", '^ok$', '(1\.2)', 'say "hi"', 'a;b', '[^;]+x\\']
   failRegularExpression = ["error"]
   skipReturnCode        = 77
   runSerial             = true

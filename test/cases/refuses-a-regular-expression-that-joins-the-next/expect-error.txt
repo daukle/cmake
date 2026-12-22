@@ -1,0 +1,1 @@
+tests[1].passRegularExpression holds "\[ok" before another expression

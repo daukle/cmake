@@ -213,7 +213,9 @@ local function render(spec)
     for _, expressions in ipairs({ { "PASS_REGULAR_EXPRESSION", test.passRegularExpression },
                                    { "FAIL_REGULAR_EXPRESSION", test.failRegularExpression } }) do
       if #expressions[2] > 0 then
-        properties[#properties + 1] = string.format('%s "%s"', expressions[1], table.concat(expressions[2], ";"))
+        local elements = {}
+        for index, expression in ipairs(expressions[2]) do elements[index] = values.quoted_list_element(expression) end
+        properties[#properties + 1] = string.format('%s "%s"', expressions[1], table.concat(elements, ";"))
       end
     end
     if test.skipReturnCode ~= nil then properties[#properties + 1] = "SKIP_RETURN_CODE " .. test.skipReturnCode end

@@ -1,0 +1,2 @@
+located: sets PASS_REGULAR_EXPRESSION to "
+", which holds the text of the project root

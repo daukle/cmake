@@ -211,9 +211,19 @@ local function checked_environment(value, at)
   return variables
 end
 
---- @implNote ctest takes a list of expressions, joined with ";", so each is checked as CMake text.
 local function checked_expressions(value, at, key)
-  return values.cmake_text_list(value, at .. "." .. key, "regular expressions", "regular expression") or {}
+  local expressions = values.string_list(value, at .. "." .. key, "regular expressions", "regular expression") or {}
+  for index, expression in ipairs(expressions) do
+    if string.find(expression, "[\r\n]") ~= nil then
+      error(string.format('%s.%s holds "%s", and a regular expression may not hold a newline', at, key, expression), 0)
+    end
+    if index < #expressions and not values.separates_from_the_next(expression) then
+      error(string.format('%s.%s holds "%s" before another expression, and CMake joins an expression with an'
+                          .. ' unmatched "[" or "]", or a backslash at its end, to the next one: put it last',
+                          at, key, expression), 0)
+    end
+  end
+  return expressions
 end
 
 local function checked_skip_return_code(value, at)

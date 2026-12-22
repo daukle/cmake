@@ -11,4 +11,4 @@ set_target_properties(app PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINAR
 
 enable_testing()
 add_test(NAME prints COMMAND app)
-set_tests_properties(prints PROPERTIES RUN_SERIAL ON PASS_REGULAR_EXPRESSION "ready;done [0-9]+" FAIL_REGULAR_EXPRESSION "error" SKIP_RETURN_CODE 77)
+set_tests_properties(prints PROPERTIES RUN_SERIAL ON PASS_REGULAR_EXPRESSION "ready;done [0-9]+;^ok\$;(1\\.2);say \"hi\";a\;b;[^\;]+x\\\\" FAIL_REGULAR_EXPRESSION "error" SKIP_RETURN_CODE 77)
