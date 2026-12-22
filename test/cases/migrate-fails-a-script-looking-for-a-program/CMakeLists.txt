@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(understood LANGUAGES C)
+enable_testing()
+add_executable(app main.c)
+set_target_properties(app PROPERTIES RUNTIME_OUTPUT_DIRECTORY $<1:${PROJECT_BINARY_DIR}/out>)
+add_test(NAME looks COMMAND ${CMAKE_COMMAND} -P ${PROJECT_SOURCE_DIR}/test/looks.cmake)

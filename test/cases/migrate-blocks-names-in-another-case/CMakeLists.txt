@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(understood LANGUAGES C)
+enable_testing()
+add_executable(app main.c)
+file(COPY data DESTINATION ${PROJECT_BINARY_DIR})
+add_test(NAME copied COMMAND app ${PROJECT_BINARY_DIR}/Data/IN.txt)
+add_test(NAME listfile COMMAND app ${PROJECT_SOURCE_DIR}/cmakelists.TXT)

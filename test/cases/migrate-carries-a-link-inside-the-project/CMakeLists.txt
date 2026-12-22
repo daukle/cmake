@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(understood LANGUAGES C)
+enable_testing()
+add_executable(app main.c)
+include(cmake/helpers.cmake)
+include(tools/cmake/helpers.cmake)
+add_test(NAME runs COMMAND app)

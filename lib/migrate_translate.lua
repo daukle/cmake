@@ -2,6 +2,7 @@ local plan = daukle.require("lib/plan")
 local values = daukle.require("lib/values")
 local trace = daukle.require("lib/trace")
 local migrate_fetched = daukle.require("lib/migrate_fetched")
+local migrate_dependencies = daukle.require("lib/migrate_dependencies")
 
 local KINDS = {
   EXECUTABLE = { kind = "executable" },
@@ -338,6 +339,20 @@ local function inlines_hidden_of(properties)
   return true
 end
 
+local function position_independent_of(properties)
+  local property = properties.POSITION_INDEPENDENT_CODE
+  if property == nil then return nil end
+  return not values.is_cmake_false(property.value)
+end
+
+local function carried_dependencies_of(target, reply)
+  local names = {}
+  for _, name in ipairs(migrate_dependencies.added(target, reply)) do
+    if migrate_dependencies.is_carried(name, reply) then names[#names + 1] = name end
+  end
+  return names
+end
+
 --- @param of_both_languages whether the project compiles C and C++, where a standard and an
 --- extensions switch are written per language
 --- @param writes what the read's configure wrote, from `migrate_read.read`
@@ -365,11 +380,13 @@ local function target_entry(target, reply, root, configuration, imported, of_bot
     outputName = output_name_of(target, properties),
     visibility = visibility_of(properties),
     inlinesHidden = inlines_hidden_of(properties),
+    positionIndependent = position_independent_of(properties),
     unityBuild = unity_build or nil,
     unityBatchSize = unity_build and unity_batch_size_of(properties) or nil,
     unitySkipped = unity_build and nonempty(unity_skipped_of(target, reply, root)) or nil,
     links = nonempty(links),
     systemLinks = nonempty(system),
+    dependsOn = nonempty(carried_dependencies_of(target, reply)),
   }
   if #groups > 1 then
     entry.languageCompileOptions = per_language(groups, options_of)

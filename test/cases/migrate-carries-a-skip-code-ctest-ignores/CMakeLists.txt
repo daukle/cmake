@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(skipping LANGUAGES C)
+enable_testing()
+add_executable(app main.c)
+add_test(NAME ignored COMMAND app)
+set_tests_properties(ignored PROPERTIES SKIP_RETURN_CODE 300 WILL_FAIL ON)

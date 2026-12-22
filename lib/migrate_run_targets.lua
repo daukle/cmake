@@ -66,6 +66,10 @@ local function is_executable(reply, name)
   return target ~= nil and target.type == "EXECUTABLE"
 end
 
+local function fetched_name_of(reply, name)
+  return plan.fetched_name_of(reply.targets[name], reply)
+end
+
 --- The executable target the one command runs, else nil; each phrase naming what is refused goes to `refuse`.
 local function program_of(parsed, reply, refuse)
   if #parsed.commands ~= 1 then
@@ -76,6 +80,10 @@ local function program_of(parsed, reply, refuse)
   local target = string.match(program, TARGET_FILE)
   if target == nil or not is_executable(reply, target) then
     refuse(string.format('runs "%s", which is not a program the project builds', program))
+    return nil
+  end
+  if fetched_name_of(reply, target) ~= nil then
+    refuse(string.format('runs "%s", which the fetched project %s builds', program, fetched_name_of(reply, target)))
     return nil
   end
   local depends = parsed.lists.DEPENDS or {}
@@ -142,21 +150,24 @@ local function dropped_keywords_of(parsed)
   return dropped
 end
 
-local function run_target_of(name, declared, utility, reply, root)
+local function run_target_of(name, declared, utility, reply, root, understood)
   local parsed = sections_of(declared.words)
   local refused = {}
   local function refuse(why) refused[#refused + 1] = why end
   local keywords = refused_keywords_of(parsed)
   if keywords ~= nil then refuse(keywords) end
   local target = program_of(parsed, reply, refuse)
+  local run_in = directory_path(parsed, utility, reply, refuse)
   local args = {}
   if target ~= nil then
     for index = 2, #parsed.commands[1] do
-      args[#args + 1] = migrate_tests.argument_of(parsed.commands[1][index], reply, root, refuse)
+      args[#args + 1] = migrate_tests.argument_of(parsed.commands[1][index], reply, root, refuse,
+                                                  plan.normalised(run_in), understood)
     end
   end
   shell_refusals(parsed, refuse)
-  local directory, outside = migrate_tests.directory_of(directory_path(parsed, utility, reply, refuse), reply, root)
+  local directory, outside = migrate_tests.directory_of(run_in, reply, root)
+  outside = outside or (understood ~= nil and migrate_tests.directory_why(plan.normalised(run_in), understood) or nil)
   if outside ~= nil then refuse(outside) end
   dependency_refusals(name, utility, target, reply, refuse)
   return { name = name, target = target, args = args, workingDirectory = directory,
@@ -166,13 +177,14 @@ end
 --- Every `add_custom_target` that runs a built program, as `daukle/cmake` declares a run target, and why
 --- each other one the project's files declare is refused.
 --- @param custom_targets `{ [name] = { words, where } }`, from `trace.scan`
+--- @param understood what the read knows of the old build, nil for the generated build
 --- @return `{ carried = list sorted by name, refused = { [name] = { why, where } }, notes = list }`
-local function of(custom_targets, reply, root)
+local function of(custom_targets, reply, root, understood)
   local carried, refused, notes = {}, {}, {}
   for name, declared in pairs(custom_targets or {}) do
     local utility = reply.targets[name]
     if utility ~= nil and utility.type == "UTILITY" then
-      local run_target, phrases = run_target_of(name, declared, utility, reply, root)
+      local run_target, phrases = run_target_of(name, declared, utility, reply, root, understood)
       if #phrases > 0 then
         refused[name] = { why = table.concat(phrases, ", "), where = declared.where }
       else
@@ -187,6 +199,15 @@ local function of(custom_targets, reply, root)
   table.sort(carried, function(left, right) return left.name < right.name end)
   table.sort(notes)
   return { carried = carried, refused = refused, notes = notes }
+end
+
+--- Every word the custom targets hold, for the host to say which are paths of its own.
+local function texts_of(custom_targets)
+  local texts = {}
+  for _, declared in pairs(custom_targets or {}) do
+    for _, word in ipairs(declared.words) do texts[#texts + 1] = word end
+  end
+  return texts
 end
 
 --- The plan's line for one run target, the same on both sides of the proof.
@@ -213,4 +234,4 @@ local function manifest_entries(run_targets)
   return entries
 end
 
-return { of = of, plan_lines = plan_lines, manifest_entries = manifest_entries }
+return { of = of, texts_of = texts_of, plan_lines = plan_lines, manifest_entries = manifest_entries }

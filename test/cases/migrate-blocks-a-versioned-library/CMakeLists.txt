@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(understood LANGUAGES C)
+enable_testing()
+add_executable(app main.c)
+add_library(plugin SHARED plugin.c)
+set_target_properties(plugin PROPERTIES VERSION 1.2.3 SOVERSION 1)
+add_library(kept STATIC plugin.c)
+set_target_properties(kept PROPERTIES VERSION 1.2.3)

@@ -5,6 +5,8 @@ local migrate_blockers = daukle.require("lib/migrate_blockers")
 local migrate_notes = daukle.require("lib/migrate_notes")
 local migrate_owned = daukle.require("lib/migrate_owned")
 local migrate_tests = daukle.require("lib/migrate_tests")
+local clean_copy = daukle.require("lib/clean_copy")
+local build_tree = daukle.require("lib/build_tree")
 local migrate_run_targets = daukle.require("lib/migrate_run_targets")
 
 local ROOT_FILE = "CMakeLists.txt"
@@ -21,7 +23,7 @@ end
 
 local function proof_of(context)
   local derived = migrate_read.derived_of(context)
-  return { task = context.instance .. ":plan",
+  return { task = context.instance .. ":plan.clean-copy",
            compare = { { old = derived .. "/" .. migrate_read.READ_DIR .. "/" .. plan.FILE,
                          new = derived .. "/" .. plan.FILE, as = "bytes" } } }
 end
@@ -48,6 +50,12 @@ local function nested_project_note(context, translated)
                        .. " name and version", translated.project, version, within(context.dir, ROOT_FILE))
 end
 
+local function leave_for_the_proof(read, owned)
+  local left = {}
+  append(append(left, read.left), read.empty_directories)
+  clean_copy.leave(migrate_read.READ_DIR, owned, left, (build_tree.built_files(read.reply)))
+end
+
 --- @param provision function(context, version, program) -> the provisioned `cmake` or `ctest`
 local function run_with(provision)
   return function(context)
@@ -69,14 +77,19 @@ local function run_with(provision)
     else
       notes[#notes + 1] = nested_project_note(context, translated)
     end
+    local owned, foreign_directories = migrate_owned.of(context, read.moved, read.run_root, read.found)
+    leave_for_the_proof(read, owned)
+    local blockers = migrate_blockers.foreign_directory_blockers(foreign_directories)
+    append(blockers, migrate_blockers.of(reply, root, translated, read.writes, read.run_targets, read.fetched))
+    append(blockers, read.fetched.blockers)
+    append(blockers, read.test_blockers)
+    append(blockers, migrate_blockers.scratch_path_blockers(translated.config, migrate_read.derived_of(context)))
     return {
       manifest = manifest,
       foreign = {},
-      blockers = append(append(migrate_blockers.of(reply, root, translated, read.writes, read.run_targets,
-                                                   read.fetched), read.fetched.blockers),
-                        read.test_blockers),
+      blockers = blockers,
       notes = notes,
-      owned = migrate_owned.paths(context, reply, root),
+      owned = owned,
       proof = proof_of(context),
     }
   end

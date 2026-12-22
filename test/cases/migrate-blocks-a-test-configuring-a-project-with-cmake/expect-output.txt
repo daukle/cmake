@@ -1,0 +1,1 @@
+sample: runs CMake on a project rather than a script with -P or a command with -E, and the migration removes the project's CMake files

@@ -30,6 +30,7 @@ local file_api = daukle.require("lib/file_api")
 local plan = daukle.require("lib/plan")
 local migrator = daukle.require("lib/migrator")
 local migrate_read = daukle.require("lib/migrate_read")
+local clean_copy = daukle.require("lib/clean_copy")
 local migrate_tests = daukle.require("lib/migrate_tests")
 local trace = daukle.require("lib/trace")
 local run_targets = daukle.require("lib/run_targets")
@@ -170,11 +171,14 @@ end
 
 local BUILD_DIR = "_b"
 
+local function configure_arguments(context, spec, source, build)
+  local argv = { "-S", source, "-B", build, "-DCMAKE_BUILD_TYPE=" .. spec.buildType }
+  return append_toolchain(argv, context, spec)
+end
+
 local function configure(context, spec, extra)
-  local cmake = provision_cmake(context, spec)
-  local argv = { "-S", ".", "-B", BUILD_DIR, "-DCMAKE_BUILD_TYPE=" .. spec.buildType }
-  append_toolchain(argv, context, spec)
-  daukle.exec(cmake, append(append(argv, extra), spec.configureArgs))
+  local argv = configure_arguments(context, spec, ".", BUILD_DIR)
+  daukle.exec(provision_cmake(context, spec), append(append(argv, extra), spec.configureArgs))
 end
 
 local TRACE = BUILD_DIR .. "/" .. trace.FILE
@@ -358,34 +362,99 @@ local function fetched_lines(spec, scanned, reply, root, derived)
   return trace.fetched_written_lines(scanned.fetch, names, read_built, reply.build_root, root)
 end
 
---[[ Describes the build as CMake evaluated it, in the canonical text a migration's proof compares
-     with the text the old build's read wrote: the configure runs again with a file API query so
-     the reply describes exactly what cmake:build just built. ]]
+local function derived_of(context)
+  return "build/daukle/" .. (context.instance or context.toolchain.name)
+end
+
+--- Describes the build as CMake evaluated it, in the canonical text a migration's proof compares with the text the old
+--- build's read wrote.
+--- @implNote the configure runs again with a file API query, so the reply describes the build as it is now.
+--- @param listed_tests function(reply) -> what ctest lists for the generated build
+local function write_plan(context, spec, listed_tests)
+  file_api.write_query(BUILD_DIR)
+  configure(context, spec)
+  local derived = derived_of(context)
+  local reply = file_api.read_reply(derived .. "/" .. BUILD_DIR, spec.buildType)
+  local root = reply.source_root .. "/" .. context.root
+  local listed = listed_tests(reply)
+  local tests = migrate_tests.of(listed, reply, root)
+  local written = {}
+  for _, file in ipairs(spec.writtenFiles) do
+    local text = daukle.read(derived .. "/" .. BUILD_DIR .. "/" .. file.path)
+    written[#written + 1] = trace.plan_line(file.path, trace.parts_of(text, reply.build_root, root))
+  end
+  local scanned = needs_a_trace(spec) and scanned_trace(reply, root, derived) or nil
+  for _, line in ipairs(scanned ~= nil and fetched_lines(spec, scanned, reply, root, derived) or {}) do
+    written[#written + 1] = line
+  end
+  local function read_built(path) return plan.read_if_present(derived .. "/" .. BUILD_DIR .. "/" .. path) end
+  daukle.write{ path = plan.FILE, text = plan.text(reply, root, migrate_read.plan_lines(tests), written,
+                                                   scanned ~= nil and run_target_lines(spec, scanned, reply, root)
+                                                   or {}, read_built) }
+end
+
 daukle.task{
   name = "cmake:plan",
   dependsOn = { names.qualify("cmake", names.BUILD) },
   run = function(context)
     local spec = manifest.read(context)
-    file_api.write_query(BUILD_DIR)
-    configure(context, spec)
-    local derived = "build/daukle/" .. (context.instance or context.toolchain.name)
-    local reply = file_api.read_reply(derived .. "/" .. BUILD_DIR, spec.buildType)
-    local root = reply.source_root .. "/" .. context.root
-    local listed = migrate_read.tests_of(provision_cmake(context, spec),
-                                         provision_cmake_program(context, spec, "ctest"), BUILD_DIR, spec.buildType)
-    local tests = migrate_tests.of(listed, reply, root)
-    local written = {}
-    for _, file in ipairs(spec.writtenFiles) do
-      local text = daukle.read(derived .. "/" .. BUILD_DIR .. "/" .. file.path)
-      written[#written + 1] = trace.plan_line(file.path, trace.parts_of(text, reply.build_root, root))
+    write_plan(context, spec, function()
+      return migrate_read.tests_of(provision_cmake(context, spec), provision_cmake_program(context, spec, "ctest"),
+                                   BUILD_DIR, spec.buildType)
+    end)
+  end,
+}
+
+--- Each test of the manifest as `{ name, text }`, its text being all it is run with but the files of targets.
+local function tests_to_prove(spec)
+  local out = {}
+  for index, test in ipairs(spec.tests) do
+    local words = {}
+    for _, argument in ipairs(test.args) do
+      if type(argument) ~= "table" or argument.target == nil then
+        words[#words + 1] = migrate_tests.plan_words({ argument })[1]
+      end
     end
-    local scanned = needs_a_trace(spec) and scanned_trace(reply, root, derived) or nil
-    for _, line in ipairs(scanned ~= nil and fetched_lines(spec, scanned, reply, root, derived) or {}) do
-      written[#written + 1] = line
+    for _, variable in ipairs(test.environment) do words[#words + 1] = variable.value end
+    out[index] = { name = test.name, text = table.concat(words, "\n") }
+  end
+  return out
+end
+
+--- Every source the manifest names, relative to the directory the task runs in.
+--- @param instance_root the instance's own directory, and `root` the one the task runs in, both absolute
+local function sources_to_prove(spec, instance_root, root)
+  local out = {}
+  for _, target in ipairs(spec.targets) do
+    for _, source in ipairs(target.sources) do
+      out[#out + 1] = plan.project_relative(source, plan.normalised(instance_root), root) or source
     end
-    local function read_built(path) return plan.read_if_present(derived .. "/" .. BUILD_DIR .. "/" .. path) end
-    daukle.write{ path = plan.FILE, text = plan.text(reply, root, migrate_read.plan_lines(tests), written,
-                                                     scanned ~= nil and run_target_lines(spec, scanned, reply, root)
-                                                     or {}, read_built) }
+  end
+  return out
+end
+
+--- The proof of a migration: the plan core compares, and the migrated project built and tested in a clean copy.
+--- @implNote the plan's tests are listed in the copy, because ctest leaves out the command of a program not built yet:
+--- listing them in the project would build the project a second time.
+daukle.task{
+  name = "cmake:plan.clean-copy",
+  dependsOn = { "cmake:configure" },
+  run = function(context)
+    local spec = manifest.read(context)
+    local cmake, ctest = provision_cmake(context, spec), provision_cmake_program(context, spec, "ctest")
+    write_plan(context, spec, function(reply)
+      local root = plan.normalised(reply.source_root .. "/../../..")
+      return clean_copy.check({
+        cmake = cmake, ctest = ctest, configuration = spec.buildType, old_configuration = migrate_read.BUILD_TYPE,
+        derived = derived_of(context), read_dir = derived_of(context) .. "/" .. migrate_read.READ_DIR,
+        read_dir_name = migrate_read.READ_DIR, root = root,
+        configure = function(source, build)
+          return daukle.exec(cmake, configure_arguments(context, spec, source, build), { check = false })
+        end,
+        list = function(build, copy)
+          return migrate_tests.listed(ctest, build, spec.buildType, { from = copy, to = root })
+        end }, tests_to_prove(spec),
+        sources_to_prove(spec, reply.source_root .. "/" .. context.root, root))
+    end)
   end,
 }

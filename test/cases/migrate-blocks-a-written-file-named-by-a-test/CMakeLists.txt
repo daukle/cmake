@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(understood LANGUAGES C)
+enable_testing()
+add_executable(app main.c)
+configure_file(in.txt.in in.txt)
+add_test(NAME names COMMAND app in.txt)
+add_custom_target(run-it COMMAND $<TARGET_FILE:app> DEPENDS app)

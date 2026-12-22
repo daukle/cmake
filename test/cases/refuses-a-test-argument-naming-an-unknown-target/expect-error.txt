@@ -1,0 +1,1 @@
+tests[2].args names the file of "loader", which is not a target this manifest builds

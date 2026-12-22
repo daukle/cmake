@@ -1,0 +1,1 @@
+a clean copy of the migrated project fails the test "opens", which passes before the migration; it names "in.txt", which only the old configure makes; delete daukle.toml before trying again; it printed: cannot open in.txt

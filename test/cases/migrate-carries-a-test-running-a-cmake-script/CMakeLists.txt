@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(scripted LANGUAGES C)
+enable_testing()
+add_executable(tool tool.c)
+add_library(plugin MODULE plugin.c)
+add_subdirectory(tests)

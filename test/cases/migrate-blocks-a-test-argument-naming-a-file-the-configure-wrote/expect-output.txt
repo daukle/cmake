@@ -1,0 +1,7 @@
+reads: passes "
+/written.txt", which the configure writes and the generated build does not
+loads: passes "
+/data.txt", which the configure writes and the generated build does not
+walks: passes "
+/inputs", which holds "inputs/first.txt", a file the configure writes and the generated build does not
+run-app: is a UTILITY target, which daukle/cmake does not declare, and it passes "

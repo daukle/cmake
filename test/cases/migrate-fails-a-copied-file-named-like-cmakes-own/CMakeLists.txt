@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(understood LANGUAGES C)
+enable_testing()
+add_executable(app main.c)
+file(COPY samples DESTINATION ${PROJECT_BINARY_DIR})
+add_test(NAME sampled COMMAND app ${PROJECT_BINARY_DIR}/samples)

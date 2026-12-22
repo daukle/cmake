@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(arguments LANGUAGES C)
+enable_testing()
+file(WRITE "${PROJECT_BINARY_DIR}/generated/answer.h" "#define ANSWER 42\n")
+add_executable(app main.c)
+target_include_directories(app PRIVATE "${PROJECT_BINARY_DIR}/generated")
+add_test(NAME reads COMMAND app ${PROJECT_BINARY_DIR}/generated/answer.h)

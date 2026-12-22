@@ -1,0 +1,1 @@
+a clean copy of the migrated project lacks the source "extra.c", which git does not track, so a fresh clone lacks it; delete daukle.toml before trying again

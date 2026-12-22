@@ -1,0 +1,1 @@
+a clean copy of the migrated project fails the test "sampled", which passes before the migration

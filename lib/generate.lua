@@ -1,5 +1,6 @@
 local values = daukle.require("lib/values")
 local fetched = daukle.require("lib/fetched")
+local tests = daukle.require("lib/tests")
 
 local RUNTIME_DIRECTORY = "bin"
 
@@ -104,8 +105,15 @@ local function render(spec)
 
   local function argument_word(argument)
     if type(argument) ~= "table" then return string.format('"%s"', argument) end
-    if argument.build ~= nil then return string.format('"${CMAKE_BINARY_DIR}/%s"', argument.build) end
-    return source_path(argument.path)
+    local place
+    if argument.build ~= nil then
+      place = "${CMAKE_BINARY_DIR}/" .. argument.build
+    elseif argument.target ~= nil then
+      place = "$<TARGET_FILE:" .. argument.target .. ">"
+    else
+      place = string.format("${CMAKE_CURRENT_SOURCE_DIR}/%s/%s", spec.root, argument.path)
+    end
+    return string.format('"%s%s"', argument.prefix or "", place)
   end
 
   --- @implNote CMake's own CTest module runs with the project as its source directory, because it
@@ -201,6 +209,16 @@ local function render(spec)
     end
     if test.timeout ~= nil then properties[#properties + 1] = "TIMEOUT " .. test.timeout end
     if test.willFail then properties[#properties + 1] = "WILL_FAIL ON" end
+    if test.runSerial then properties[#properties + 1] = "RUN_SERIAL ON" end
+    for _, expressions in ipairs({ { "PASS_REGULAR_EXPRESSION", test.passRegularExpression },
+                                   { "FAIL_REGULAR_EXPRESSION", test.failRegularExpression } }) do
+      if #expressions[2] > 0 then
+        local elements = {}
+        for index, expression in ipairs(expressions[2]) do elements[index] = values.quoted_list_element(expression) end
+        properties[#properties + 1] = string.format('%s "%s"', expressions[1], table.concat(elements, ";"))
+      end
+    end
+    if test.skipReturnCode ~= nil then properties[#properties + 1] = "SKIP_RETURN_CODE " .. test.skipReturnCode end
     for _, list in ipairs(NAME_LIST_PROPERTIES) do
       local names = test[list.key] or {}
       if #names > 0 then
@@ -436,7 +454,14 @@ local function render(spec)
       put(string.format("set_target_properties(%s PROPERTIES VISIBILITY_INLINES_HIDDEN %s)", target.name,
                         target.inlinesHidden and "ON" or "OFF"))
     end
+    if target.positionIndependent ~= nil then
+      put(string.format("set_target_properties(%s PROPERTIES POSITION_INDEPENDENT_CODE %s)", target.name,
+                        target.positionIndependent and "ON" or "OFF"))
+    end
     put_unity_build(target)
+    if #target.dependsOn > 0 then
+      put(string.format("add_dependencies(%s %s)", target.name, table.concat(target.dependsOn, " ")))
+    end
   end
 
   put(string.format("cmake_minimum_required(VERSION %s)", spec.minimum_required))
@@ -487,7 +512,8 @@ local function render(spec)
     put("enable_testing()")
     put_directories(spec.tests, created)
     for _, test in ipairs(spec.tests) do
-      local words = { "NAME", test.name, "COMMAND", test.target }
+      local program = test.program ~= nil and tests.PROGRAMS[test.program] or test.target
+      local words = { "NAME", test.name, "COMMAND", program }
       for _, argument in ipairs(test.args) do
         words[#words + 1] = argument_word(argument)
       end

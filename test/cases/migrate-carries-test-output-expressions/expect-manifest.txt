@@ -1,0 +1,21 @@
+name = "prints"
+passRegularExpression = ["ready", "done [0-9]+"]
+failRegularExpression = ["error"]
+runSerial = true
+
+name = "skips"
+skipReturnCode = 77
+
+name = "anchored"
+passRegularExpression = ["^ok$", "^ok.?$"]
+
+name = "escaped"
+passRegularExpression = ["(1\\.2)"]
+failRegularExpression = ["(1\\.3)", "1x2"]
+
+name = "quoted"
+passRegularExpression = ["say \"hi\"", "never"]
+
+name = "listed"
+passRegularExpression = ["^a;b.?$"]
+failRegularExpression = ["a[^;]b"]

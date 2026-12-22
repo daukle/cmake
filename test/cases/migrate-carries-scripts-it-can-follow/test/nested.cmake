@@ -1,0 +1,7 @@
+if(DEFINED TOOL)
+  execute_process(COMMAND ${TOOL})
+endif()
+if(NOT EXISTS "${FILE}")
+  message(FATAL_ERROR "no ${FILE}")
+endif()
+cmake_language(EXIT 0)

@@ -1,0 +1,1 @@
+a file of the target plugin other than the one it builds

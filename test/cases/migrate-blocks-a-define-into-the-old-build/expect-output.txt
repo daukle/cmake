@@ -1,0 +1,2 @@
+DATA: names "build/daukle/cmake/migrate-read/data/in.txt", which lies in the old build; keep the file in the project
+because 1 thing(s)

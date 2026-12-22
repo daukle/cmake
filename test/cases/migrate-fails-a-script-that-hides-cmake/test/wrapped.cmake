@@ -1,0 +1,4 @@
+if(NOT CMAKE_VERSION)
+  set(WRAPPER wrapper)
+endif()
+execute_process(COMMAND ${WRAPPER} cmake . -B ${WORK} WORKING_DIRECTORY ${ROOT} COMMAND_ERROR_IS_FATAL ANY)

@@ -1,0 +1,2 @@
+drives: sets CC in ENVIRONMENT to "
+", a path of this machine

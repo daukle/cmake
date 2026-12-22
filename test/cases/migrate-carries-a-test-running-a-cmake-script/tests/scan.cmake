@@ -1,0 +1,5 @@
+file(GLOB sources "${ROOT}/*.c")
+list(LENGTH sources count)
+if(NOT count EQUAL 2)
+  message(FATAL_ERROR "found ${count} sources under ${ROOT}")
+endif()

@@ -1,0 +1,1 @@
+targets[2].dependsOn names "loader", and a target depends only on another target the manifest declares

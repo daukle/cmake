@@ -39,6 +39,8 @@ version = "4.4"
 | `extensions` | CMake's | `true` or `false`, the compiler's language extensions; per language in a project of both |
 | `outputName` | the target's name | the file name CMake writes, which `cmake:run` starts |
 | `visibility`, `inlinesHidden` | CMake's | the symbol visibility preset (`"default"`, `"hidden"`, `"protected"`, `"internal"`) and whether inline functions are hidden |
+| `positionIndependent` | CMake's | `true` or `false`, `POSITION_INDEPENDENT_CODE`: whether a static or object library's code can be linked into a shared one |
+| `dependsOn` | none | targets this one is built after, `add_dependencies`, for an order no link gives, such as a program that loads a module |
 | `unityBuild`, `unityBatchSize`, `unitySkipped` | CMake's | whether CMake compiles the target's sources in batches of one translation unit each, how many sources a batch holds, and which files it compiles on their own; see below |
 | `libraryType` | none | on a library, `"static"`, `"shared"`, `"module"` or `"object"`; `"interface"` only under `targets` |
 | `buildType` | `"Debug"` | the CMake build type |
@@ -78,7 +80,7 @@ version = "4.4"
 ```
 
 A target owns `name`, `kind`, `sources`, `standard`, `extensions`, `outputName`, `visibility`, `inlinesHidden`,
-`unityBuild`, `unityBatchSize`, `unitySkipped`, `systemLinks`,
+`positionIndependent`, `dependsOn`, `unityBuild`, `unityBatchSize`, `unitySkipped`, `systemLinks`,
 `languageCompileOptions` and the usage requirements `includes`, `systemIncludes`, `defines`, `links`,
 `compileOptions`, `linkOptions` and `features`, and a library also `libraryType` and the `public*` and `interface*`
 form of each usage requirement; everything else stays project wide.
@@ -107,6 +109,8 @@ on or off (`C_EXTENSIONS`, `CXX_EXTENSIONS`). **`outputName`** names the file CM
 target, a plain file name with no directory, and `cmake:run` starts an executable by that name.
 **`visibility`** sets `<LANG>_VISIBILITY_PRESET` for every language of the project and **`inlinesHidden`** sets
 `VISIBILITY_INLINES_HIDDEN`; a compiler without visibility flags, such as MSVC, ignores both, as CMake does.
+**`dependsOn`** names targets the manifest declares that are built before this one, rendered `add_dependencies`;
+it links nothing, and a name the manifest does not declare is refused.
 
 **`unityBuild = true`** sets `UNITY_BUILD`, so CMake writes sources that each `#include` a batch of the target's
 own and compiles those instead; `false` sets it `OFF`. **`unityBatchSize`** sets `UNITY_BUILD_BATCH_SIZE`, a whole
@@ -485,15 +489,34 @@ target = "checks"
 args   = ["--fast"]
 ```
 
-A test argument is a string passed as written, `{ path = "data/in.txt" }` for a project file, or
+A test argument is a string passed as written, `{ path = "data/in.txt" }` for a project file,
 `{ build = "tests/out/" }` for a path in the build directory, which the generated build spells from
-its own root; a trailing `/` is kept. Neither table may climb out with `..`.
+its own root (a trailing `/` is kept), or `{ target = "plugin" }` for the file a target of the manifest
+builds, rendered `$<TARGET_FILE:plugin>`, which names it on every generator; an object library builds no
+one file, so it is refused. Neither path may climb out
+with `..`. Each table may carry a `prefix`, text written before the place in one argument, such as
+`{ prefix = "-DTOOL=", target = "tool" }`.
+
+**A test may run the CMake that builds the project instead of a target**, with `program = "cmake"` in
+place of `target`, rendered `${CMAKE_COMMAND}`; this is how a CMake script or a `-E` command is run as a test:
+
+```toml
+[[toolchains.cmake.tests]]
+name    = "layouts"
+program = "cmake"
+args    = [{ prefix = "-DTOOL=", target = "layouts" }, "-P", { path = "test/check.cmake" }]
+```
 
 A test's `name` holds letters, digits, `.`, `_` and `-`, and two tests may not share one. A test
 may also set `workingDirectory` (a directory in the project, or `{ build = "tests" }` for a
 directory of the build, which the generated build creates; ctest's default is the build
 directory), `labels` (words that `testArgs = ["-L", "fast"]` selects by), `timeout` (whole
-seconds), `willFail` (the test passes when the program fails) and `environment`, a table of variables the
+seconds), `willFail` (the test passes when the program fails), `runSerial` (ctest runs it alone),
+`passRegularExpression` and `failRegularExpression` (lists of expressions over the output that pass or fail it,
+CMake's `PASS_REGULAR_EXPRESSION` and `FAIL_REGULAR_EXPRESSION`, each holding anything but a newline, `;`
+included; one with an unmatched `[` or `]`, or a backslash at its end, is refused unless it stands last, because
+CMake joins it to the next), `skipReturnCode` (an exit code from 0 to 255
+that ctest reports as skipped) and `environment`, a table of variables the
 program runs with, such as `environment = { MODE = "fast" }`, rendered as ctest's `ENVIRONMENT`; a value may not
 hold `;` or another CMake metacharacter. A target
 called `test` already owns the task `cmake:test`, so a project with one keeps it and gets no test
@@ -554,13 +577,15 @@ would be testing the stub.
 - every success case is synced **twice** and must match after both
 - a case whose `expected/` is empty is a failure, not a pass
 - a case with `setup.sh` runs it in the sandbox first, so a manifest can carry a digest of
-  something the case builds at test time rather than one committed beside it
+  something the case builds at test time rather than one committed beside it; a `migrate` case's may exit
+  77 where the host cannot make what the case needs, which counts as a skip
 - a case with a `migrate` marker holds a CMake project instead of a manifest: it runs `daukle migrate`
   against the plugin served from a local catalog and asserts `expect-exit.txt` (0 migrated and
   proved, 3 blocked, 4 the proof failed), `expect-output.txt`, and `expect-manifest.txt`, whose
   paragraphs must each appear within one table of the written `daukle.toml` (a `!` line must not);
   `after-migrate` then runs each listed task on the migrated project and checks
-  `expect-after-output.txt`
+  `expect-after-output.txt`; on Windows `expect-exit.windows.txt` and `expect-output.windows.txt` stand in
+  for the files they name, where CMake gives a target files it has on no other host
 
 A fixture a case digests must be written **outside** the sandbox, because daukle refuses a
 generated file that carries the project root and the url lands in `CMakeLists.txt` verbatim. The
@@ -593,24 +618,66 @@ once the result is proved (`D-280`; the design is `docs`' `superpowers/specs/202
    `build/daukle/<instance>/migrate-read` with a file API query, which reports every target as
    evaluated, after each `add_subdirectory`, `option`, `if`, function and `foreach` has run. A
    project declaring tests is also built there, because a multi-config generator names a test's
-   program only once it is built. This is the only time the project's CMake files run.
+   program only once it is built. The project's own CMake files run here, and again only when step 4 needs to
+   know how a test behaved before.
 2. **It translates** each target into a `targets` entry with its effective sources, includes,
    defines and compile options, all `PRIVATE`, CMake's own default flags left out; a link to an
    imported target becomes a `findPackages` entry, an interface library is folded into the targets
-   that use it, and `add_test` entries become `tests`. The floor is the root file's own
+   that use it, and `add_test` entries become `tests`. A dependency `add_dependencies` adds on a
+   target it carries becomes `dependsOn`, an argument that is a target's file becomes `{ target }`
+   (with the `<word>=` before it as its `prefix`), and a test running CMake itself becomes
+   `program = "cmake"` when it runs a project script with `-P` or one of CMake's `-E` commands that start
+   no other program. The floor is the root file's own
    `cmake_minimum_required`, and the version is always `4.4`.
-3. **It proves** through core: both builds are described as a plan of their targets and tests
-   (`cmake:plan` writes the new one), and core compares the two byte for byte, naming the lines
-   that differ. The old CMake files then move to `build/daukle/migrate/old`.
+3. **It proves the build is the same** through core: both builds are described as a plan of their targets and
+   tests, and core compares the two byte for byte, naming the lines that differ.
+4. **It proves the project still works in a clean copy**, before anything moves (`lib/clean_copy.lua`, the task
+   `cmake:plan.clean-copy`, which only a migration runs). A new directory in the system's temporary one gets what the
+   project keeps: in a git tree the files git tracks, as they are on disk, and otherwise every file but those of a
+   build; never the CMake files that move aside, and nothing of the old build or of daukle's own directory but the
+   generated `CMakeLists.txt`. When git is missing or does not answer for a project that has a `.git`, every file is
+   copied and a line says so. A source the manifest names and the copy lacks ends the migration, since `file(GLOB)`
+   would pass over it. That copy is configured and built, and every test of the manifest runs there, in the order the
+   project declares them. When one fails, every test of the old build runs too, because one may need what an earlier
+   one left; one that passed there ends the migration with exit `4`, named with what it could not find, and nothing
+   moves. The copy is deleted either way, and one a killed migration left goes with the next. No option skips this.
+   **So a migration runs the project's tests, and after a failure a second time in the project's own old build**: a
+   test that changes something outside its folder does it then as well. The generated build is built in the copy alone,
+   so what is added is one run of the tests.
+
+The old CMake files then move to `build/daukle/migrate/old`.
 
 **Every `option` is frozen** at the value the read configured with, and **install rules are not
 migrated**; both are printed as `daukle migrate: migrator cmake: ...` lines and do not block
-(`RULES.md`, 2026-11-11). **It blocks**, naming the file and the target, on a generated source, a
-source or include outside the project or written by a configure, C and C++ in one project, a
+(`D-280`, 2026-11-11). **It blocks**, naming the file and the target, on a generated source, a
+source or include outside the project or written by a configure, a
 `UTILITY` target, a `FetchContent` target, per-source settings, a value holding a character this
-plugin refuses, and a test property other than `WORKING_DIRECTORY`, `LABELS`, `TIMEOUT` and
-`WILL_FAIL`. Exit codes: `0` migrated and proved, `3` blocked, `4` migrated but not proved, `1` the
-read failed.
+plugin refuses, a `VERSION` or `SOVERSION` of a shared library or program, a command a target runs around its
+build (`add_custom_command(TARGET)`), an interface library declared outside the project, and a test property it
+does not declare (`RESOURCE_LOCK`, `PROCESSORS` and the rest).
+
+**A test or run target is carried only when the migration understands everything it names**; what it does not
+understand blocks, naming the test, the thing and what to do. Each argument, environment value and working
+directory is compared with what the old build held after its configure, with the CMake files that move aside, with
+where the targets are built, and with the paths of this machine. Each CMake script a test runs is read together
+with every script it includes or runs, and it must start no project, need no file that moves aside, and start no
+program the migration cannot follow. A tool of the machine has no form in the manifest, so a test that needs one
+blocks until it finds the tool itself.
+
+**The answer can differ from one machine to the next.** Whether a text such as `/data/v1` is a path is asked of the
+machine that migrates: it blocks where `/data` exists and is carried as text where it does not. A value that is no
+path, such as a host name or a user's name a variable took from the machine, is carried as it was here.
+
+**What neither the reading nor the clean copy shows**: a run target, which nothing runs; a project without tests, of
+which only the build is proved; a test that expects a failure and now gets it for another reason; and, outside a git
+tree, a file the configure writes into the source tree.
+
+**A CMake file of another repository is never moved aside.** A directory above one that holds a `.git` of its own, or
+a link that leads out of the project, blocks once by name, because such a directory cannot yet be carried as a
+dependency. The project's own `.git` does not count.
+
+Exit codes: `0` migrated and proved, `3` blocked, `4` not proved, `1` the read failed. After a `4` nothing has moved and
+`daukle.toml` is left to look at; delete it before trying again.
 
 ## Limits
 

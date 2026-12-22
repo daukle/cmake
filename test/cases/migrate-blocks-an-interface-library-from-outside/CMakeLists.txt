@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(understood LANGUAGES C)
+enable_testing()
+add_executable(app main.c)
+add_subdirectory(${PROJECT_SOURCE_DIR}/../outside-interface outside)
+target_link_libraries(app PRIVATE outside)

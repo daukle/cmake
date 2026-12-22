@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(arguments LANGUAGES C)
+enable_testing()
+add_executable(app main.c)
+add_test(NAME drives COMMAND app)
+set_tests_properties(drives PROPERTIES ENVIRONMENT "CC=${CMAKE_C_COMPILER}")

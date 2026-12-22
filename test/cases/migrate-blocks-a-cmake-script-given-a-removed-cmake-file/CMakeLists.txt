@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(helped LANGUAGES C)
+enable_testing()
+include(cmake/helpers.cmake)
+add_executable(app main.c)
+add_test(NAME helpers COMMAND ${CMAKE_COMMAND} -DHELPERS=${PROJECT_SOURCE_DIR}/cmake/helpers.cmake -P ${PROJECT_SOURCE_DIR}/check.cmake)

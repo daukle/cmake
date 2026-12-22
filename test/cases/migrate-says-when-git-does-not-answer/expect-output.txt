@@ -1,0 +1,2 @@
+daukle migrate: git does not answer for this project (fatal:
+so the clean copy holds every file of the project, not only what a fresh clone would

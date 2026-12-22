@@ -41,12 +41,16 @@ local function cache_of(reply_dir, file)
   return values, entries
 end
 
+local function toolchains_of(reply_dir, index)
+  local reply = index.reply["toolchains-v1"]
+  if reply == nil or reply.jsonFile == nil then return {} end
+  return read_json(reply_dir, reply.jsonFile).toolchains or {}
+end
+
 --- Every compiler's own include directories, as the toolchains reply gives them.
-local function implicit_includes_of(reply_dir, index)
-  local toolchains = index.reply["toolchains-v1"]
+local function implicit_includes_of(toolchains)
   local directories = {}
-  if toolchains == nil or toolchains.jsonFile == nil then return directories end
-  for _, toolchain in ipairs(read_json(reply_dir, toolchains.jsonFile).toolchains or {}) do
+  for _, toolchain in ipairs(toolchains) do
     local implicit = toolchain.compiler ~= nil and toolchain.compiler.implicit or {}
     for _, directory in ipairs(implicit.includeDirectories or {}) do directories[#directories + 1] = directory end
   end
@@ -65,10 +69,11 @@ local function read_reply(build_dir, configuration_name)
   local configuration = configuration_of(codemodel, configuration_name)
   local cache, cache_entries = cache_of(reply_dir, index.reply["cache-v2"].jsonFile)
   local inputs = read_json(reply_dir, index.reply["cmakeFiles-v1"].jsonFile).inputs
+  local toolchains = toolchains_of(reply_dir, index)
   local reply = { targets = {}, abstract = {}, source_root = codemodel.paths.source,
                   build_root = codemodel.paths.build, cache = cache, cache_entries = cache_entries,
                   directories = configuration.directories or {}, cmake_inputs = inputs,
-                  configuration = configuration.name, implicit_includes = implicit_includes_of(reply_dir, index) }
+                  configuration = configuration.name, implicit_includes = implicit_includes_of(toolchains) }
   for _, entry in ipairs(configuration.targets) do
     reply.targets[entry.name] = read_json(reply_dir, entry.jsonFile)
   end

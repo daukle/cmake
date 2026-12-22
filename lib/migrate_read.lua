@@ -3,6 +3,10 @@ local plan = daukle.require("lib/plan")
 local migrate_tests = daukle.require("lib/migrate_tests")
 local trace = daukle.require("lib/trace")
 local migrate_run_targets = daukle.require("lib/migrate_run_targets")
+local migrate_owned = daukle.require("lib/migrate_owned")
+local build_tree = daukle.require("lib/build_tree")
+local host_paths = daukle.require("lib/host_paths")
+local clean_copy = daukle.require("lib/clean_copy")
 local migrate_fetched = daukle.require("lib/migrate_fetched")
 
 local READ_DIR = "migrate-read"
@@ -46,6 +50,7 @@ end
 local function plan_lines(tests)
   local lines = {}
   for _, test in ipairs(tests) do lines[#lines + 1] = migrate_tests.plan_line(test) end
+  table.sort(lines)
   return lines
 end
 
@@ -111,6 +116,7 @@ end
 local function read(context, provision)
   local cmake = provision(context, CMAKE_VERSION, "cmake")
   local read_dir = read_dir_from_project(context)
+  clean_copy.remove_copy(cmake, derived_of(context))
   daukle.exec(cmake, { "-E", "rm", "-rf", read_dir }, { cwd = context.dir or "." })
   file_api.write_query(READ_DIR)
   local configured = daukle.exec(cmake, { "-S", ".", "-B", read_dir, "-DCMAKE_BUILD_TYPE=" .. BUILD_TYPE,
@@ -125,17 +131,31 @@ local function read(context, provision)
   local reply = file_api.read_reply(read_dir_in_project, BUILD_TYPE)
   local root = instance_root_of(reply)
   local writes = writes_of(context, reply, root, read_dir_in_project)
+  local left, empty_directories = build_tree.files_left(read_dir_in_project, writes)
+  local run_root = plan.normalised(reply.source_root .. "/" .. climb_of(context.dir))
   local implicit_includes = {}
   for _, directory in ipairs(reply.implicit_includes) do implicit_includes[plan.normalised(directory)] = true end
   local fetched = migrate_fetched.of(writes.fetch, {
     cmake = cmake, derived = derived_of(context), read_dir = read_dir_in_project, build = plan.normalised(reply.build_root),
-    run_root = plan.normalised(reply.source_root .. "/" .. climb_of(context.dir)), project = plan.normalised(root),
+    run_root = run_root, project = plan.normalised(root),
     implicit_includes = implicit_includes })
   writes.carried_fetches = migrate_fetched.carried_names(fetched)
   local listed = tests_of(cmake, provision(context, CMAKE_VERSION, "ctest"), READ_DIR, BUILD_TYPE)
-  local tests, test_blockers = migrate_tests.of(listed, reply, root)
+  local moved = migrate_owned.moved_files(context, reply, root)
+  local texts = migrate_tests.texts_of(listed)
+  for _, text in ipairs(migrate_run_targets.texts_of(writes.custom_targets)) do texts[#texts + 1] = text end
+  local found = host_paths.found_among(cmake, derived_of(context), texts,
+                                       migrate_owned.directories_to_resolve(context, moved, run_root))
+  local understood = { reply = reply, root = root, writes = writes, left = left, found = found, moved = moved,
+                       empty_directories = empty_directories,
+                       read_source = function(relative)
+                         return migrate_owned.read_project_file(within(context.dir, relative))
+                       end }
+  local tests, test_blockers = migrate_tests.of(listed, reply, root, understood)
   return { reply = reply, root = root, tests = tests, test_blockers = test_blockers, writes = writes, fetched = fetched,
-           run_targets = migrate_run_targets.of(writes.custom_targets, reply, root), read_dir = read_dir_in_project }
+           run_targets = migrate_run_targets.of(writes.custom_targets, reply, root, understood),
+           left = left, empty_directories = empty_directories, moved = moved, run_root = run_root, found = found,
+           read_dir = read_dir_in_project }
 end
 
 --- The plan's line for each file the translation carries, read back from what the configure wrote.

@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(relocatable LANGUAGES C)
+add_library(own STATIC own.c)
+set_target_properties(own PROPERTIES POSITION_INDEPENDENT_CODE ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+add_library(inherited STATIC inherited.c)
+add_library(shared SHARED shared.c)
+target_link_libraries(shared PRIVATE own inherited)

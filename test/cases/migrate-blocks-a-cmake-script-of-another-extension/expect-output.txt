@@ -1,0 +1,1 @@
+again: runs the script "again.txt", which configures or builds a project

@@ -208,11 +208,45 @@ run_after_migrate() {
   outputs_carry_clauses expect-after-output.txt "$sandbox/after-stdout.txt" "$sandbox/after-stderr.txt"
 }
 
+# A setup.sh exits 77 where the host cannot make what the case needs, and says why.
+run_migrate_setup() {
+  [ -f "$sandbox/setup.sh" ] || return 0
+  status=0
+  setup_output=$(cd "$sandbox" && sh ./setup.sh 2>&1 </dev/null) || status=$?
+  rm -f "$sandbox/setup.sh"
+  if [ "$status" -eq 77 ]; then
+    echo "skip $name: $setup_output" >&2
+    skipped=$((skipped + 1))
+    return 1
+  fi
+  if [ "$status" -ne 0 ]; then
+    fail "$name" "setup.sh failed: $setup_output"
+    return 1
+  fi
+}
+
+is_windows() {
+  case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# The name of an expectation file on this host: its .windows variant on Windows where the case has one, since
+# CMake gives some targets files there that they have on no other host.
+expectation_for_host() {
+  if is_windows && [ -f "$case_dir/$1.windows.txt" ]; then
+    echo "$1.windows.txt"
+  else
+    echo "$1.txt"
+  fi
+}
+
 run_migrate_case() {
   serve_plugin || return 0
   status=0
   (cd "$sandbox" && "$daukle" migrate --catalog "$catalog" >stdout.txt 2>stderr.txt) || status=$?
-  wanted=$(cat "$case_dir/expect-exit.txt")
+  wanted=$(cat "$case_dir/$(expectation_for_host expect-exit)")
   if [ "$status" -ne "$wanted" ]; then
     fail "$name" "migrate exited $status, wanted $wanted"
     echo "--- stdout" >&2
@@ -221,7 +255,7 @@ run_migrate_case() {
     tail -n 30 "$sandbox/stderr.txt" >&2
     return 0
   fi
-  outputs_carry_clauses expect-output.txt "$sandbox/stdout.txt" "$sandbox/stderr.txt" || return 0
+  outputs_carry_clauses "$(expectation_for_host expect-output)" "$sandbox/stdout.txt" "$sandbox/stderr.txt" || return 0
   manifest_carries_clauses || return 0
   tree_has_paths || return 0
   run_after_migrate || return 0
@@ -243,7 +277,9 @@ run_case() {
     rm -rf "$sandbox"
     mkdir -p "$(dirname "$sandbox")"
     cp -R "$case_dir" "$sandbox"
-    rm -f "$sandbox/migrate" "$sandbox/expect-exit.txt" "$sandbox/expect-manifest.txt"           "$sandbox/expect-output.txt" "$sandbox/expect-file.txt" "$sandbox/expect-absent.txt"           "$sandbox/after-migrate" "$sandbox/expect-after-output.txt"
+    rm -f "$sandbox/migrate" "$sandbox/expect-exit.txt" "$sandbox/expect-manifest.txt"           "$sandbox/expect-output.txt" "$sandbox/expect-file.txt" "$sandbox/expect-absent.txt"           "$sandbox/after-migrate" "$sandbox/expect-after-output.txt" \
+          "$sandbox/expect-exit.windows.txt" "$sandbox/expect-output.windows.txt"
+    run_migrate_setup || return 0
     run_migrate_case
     return
   fi

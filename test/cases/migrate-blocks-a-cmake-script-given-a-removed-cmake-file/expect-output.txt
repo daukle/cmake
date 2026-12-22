@@ -1,0 +1,3 @@
+helpers: runs the script "check.cmake"
+helpers: passes "
+/cmake/helpers.cmake", which is a CMake file the migration removes

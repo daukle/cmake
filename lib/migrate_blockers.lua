@@ -1,6 +1,7 @@
 local plan = daukle.require("lib/plan")
 local values = daukle.require("lib/values")
 local trace = daukle.require("lib/trace")
+local migrate_dependencies = daukle.require("lib/migrate_dependencies")
 
 local SURFACE = "CMAKE-SURFACE.md: "
 local TARGETS_ROW = SURFACE .. "2. Targets"
@@ -240,44 +241,13 @@ local function is_one_group_per_language(target)
   return settings_of(groups[1]) == settings_of(groups[2]) and compiles_each_source_as_its_extension(target)
 end
 
-local function linked_names_of(target, reply)
-  local names = {}
-  for _, key in ipairs({ "linkLibraries", "interfaceLinkLibraries" }) do
-    for _, link in ipairs(target[key] or {}) do
-      if link.id ~= nil then names[#names + 1] = plan.name_of_id(link.id) end
-    end
-  end
-  for _, source in ipairs(target.sources or {}) do
-    names[#names + 1] = plan.object_library_of(source, reply)
-  end
-  return names
-end
-
---- @implNote CMake orders a target after the whole static link closure, so `app -> core -> util` gives
---- `app` a dependency on `util` while its own `linkLibraries` names only `core`, and an interface library
---- passes its `interfaceLinkLibraries` on the same way.
-local function link_dependencies_of(target, reply)
-  local implied, pending = {}, linked_names_of(target, reply)
-  while #pending > 0 do
-    local name = table.remove(pending)
-    if not implied[name] then
-      implied[name] = true
-      local linked = reply.targets[name] or reply.abstract[name]
-      for _, next_name in ipairs(linked ~= nil and linked_names_of(linked, reply) or {}) do
-        pending[#pending + 1] = next_name
-      end
-    end
-  end
-  return implied
-end
-
---- @implNote a dependency no link implies came from `add_dependencies`, which the translation drops.
+--- @implNote a dependency no link implies came from `add_dependencies`, which the translation carries as
+--- `dependsOn` when it names a target the translation carries too.
 local function added_dependency_blockers(target, where, reply, out)
-  local implied = link_dependencies_of(target, reply)
-  for _, name in ipairs(plan.dependency_names(reply, target)) do
-    if not implied[name] then
-      out[#out + 1] = blocker(target.name, where, string.format("depends on %s through add_dependencies, which"
-                              .. " daukle/cmake does not declare", name), LOGIC_ROW)
+  for _, name in ipairs(migrate_dependencies.added(target, reply)) do
+    if not migrate_dependencies.is_carried(name, reply) then
+      out[#out + 1] = blocker(target.name, where, string.format("depends on %s through add_dependencies, and"
+                              .. " daukle/cmake declares a dependency only on a target it builds", name), LOGIC_ROW)
     end
   end
 end
@@ -342,6 +312,29 @@ local function affix_blockers(target, writes, out)
   end
 end
 
+local VERSIONED = { SHARED_LIBRARY = true, EXECUTABLE = true }
+
+--- @implNote both give the file a versioned name, which for a shared library is the name a program loads it by; a
+--- static or module library ignores them.
+local function version_blockers(target, writes, out)
+  if not VERSIONED[target.type] then return end
+  local properties = properties_of(target, writes)
+  for _, name in ipairs({ "VERSION", "SOVERSION" }) do
+    if properties[name] ~= nil then
+      out[#out + 1] = blocker(target.name, properties[name].where, string.format('sets %s to "%s", and daukle/cmake'
+                              .. " does not name a file by its version yet; remove it to migrate without one", name,
+                              properties[name].value), TARGETS_ROW)
+    end
+  end
+end
+
+local function build_command_blocker(target, writes)
+  local command = writes.build_commands[target.name]
+  if command == nil then return nil end
+  return blocker(target.name, command.where, string.format("runs a command at %s, which daukle/cmake does not carry"
+                 .. " yet; have a test or a run target do its work", command.step), LOGIC_ROW)
+end
+
 local UNITY_PROPERTIES_NOT_CARRIED = { "UNITY_BUILD_CODE_BEFORE_INCLUDE", "UNITY_BUILD_CODE_AFTER_INCLUDE",
                                        "UNITY_BUILD_UNIQUE_ID", "UNITY_BUILD_RELOCATABLE",
                                        "UNITY_BUILD_FILENAME_PREFIX" }
@@ -370,8 +363,11 @@ local function unity_blockers(target, writes, out)
   end
 end
 
-local VISIBILITY_VARIABLES = { CMAKE_C_VISIBILITY_PRESET = true, CMAKE_CXX_VISIBILITY_PRESET = true,
-                               CMAKE_VISIBILITY_INLINES_HIDDEN = true }
+--- What each variable that initialises a carried property gives the targets declared after it.
+local INITIALISED = { CMAKE_C_VISIBILITY_PRESET = "gives a visibility to",
+                      CMAKE_CXX_VISIBILITY_PRESET = "gives a visibility to",
+                      CMAKE_VISIBILITY_INLINES_HIDDEN = "gives a visibility to",
+                      CMAKE_POSITION_INDEPENDENT_CODE = "makes position independent" }
 
 local UNITY_VARIABLES = { CMAKE_UNITY_BUILD = true, CMAKE_UNITY_BUILD_BATCH_SIZE = true, CMAKE_UNITY_BUILD_MODE = true,
                           CMAKE_UNITY_BUILD_UNIQUE_ID = true, CMAKE_UNITY_BUILD_RELOCATABLE = true }
@@ -395,9 +391,9 @@ local function visibility_reaching_a_fetch_blockers(fetch, out)
       local key = value ~= nil and (variable .. " " .. value.where .. " " .. call.where) or nil
       if key ~= nil and not seen[key] then
         seen[key] = true
-        out[#out + 1] = blocker("set(" .. variable .. ")", value.where, string.format("gives a visibility to the"
-                                .. " targets of %s, which FetchContent made available after it, and daukle/cmake"
-                                .. " does not carry it into a fetched project", table.concat(call.names, " ")),
+        out[#out + 1] = blocker("set(" .. variable .. ")", value.where, string.format("%s the targets of %s, which"
+                                .. " FetchContent made available after it, and daukle/cmake does not carry it into a"
+                                .. " fetched project", INITIALISED[variable], table.concat(call.names, " ")),
                                 REQUIREMENTS_ROW)
       end
     end
@@ -410,9 +406,10 @@ local function initialising_variable_blockers(writes, out)
   if writes.fetch ~= nil then visibility_reaching_a_fetch_blockers(writes.fetch, out) end
   for _, set in ipairs(writes.fetch ~= nil and writes.fetch.sets or {}) do
     local construct = "set(" .. set.args[1] .. ")"
-    if VISIBILITY_VARIABLES[set.args[1]] and trace.is_scoped_elsewhere(set) then
-      out[#out + 1] = blocker(construct, set.where, "gives the targets declared after it a visibility from the cache"
-                              .. " or a parent scope, which daukle/cmake does not follow", REQUIREMENTS_ROW)
+    if INITIALISED[set.args[1]] ~= nil and trace.is_scoped_elsewhere(set) then
+      out[#out + 1] = blocker(construct, set.where, string.format("%s the targets declared after it from the cache"
+                              .. " or a parent scope, which daukle/cmake does not follow", INITIALISED[set.args[1]]),
+                              REQUIREMENTS_ROW)
     elseif UNITY_VARIABLES[set.args[1]] then
       out[#out + 1] = blocker(construct, set.where, "gives the targets declared after it a unity build, which"
                               .. " daukle/cmake carries only from a target's own property", TARGETS_ROW)
@@ -435,6 +432,8 @@ local function target_blockers(target, reply, root, translated_entry, writes, ru
   source_blockers(target, where, reply, root, writes, out)
   visibility_blockers(target, writes, out)
   affix_blockers(target, writes, out)
+  version_blockers(target, writes, out)
+  out[#out + 1] = build_command_blocker(target, writes)
   unity_blockers(target, writes, out)
   include_blockers(target, where, reply, root, writes, out)
   imported_link_blockers(target, where, reply, out)
@@ -446,6 +445,23 @@ local function target_blockers(target, reply, root, translated_entry, writes, ru
   if translated_entry ~= nil then
     escaped_values_blockers(translated_entry, where, out)
     language_wide_flag_blockers(translated_entry, where, out)
+  end
+end
+
+--- @implNote an interface library is folded into the targets that use it, which would copy another project's
+--- settings into this one's manifest.
+local function outside_interface_blockers(reply, root, out)
+  local names = {}
+  for name, target in pairs(reply.abstract) do
+    local source = target.paths ~= nil and target.paths.source or nil
+    if source ~= nil and not target.imported and plan.project_relative(source, reply.source_root, root) == nil then
+      names[#names + 1] = name
+    end
+  end
+  table.sort(names)
+  for _, name in ipairs(names) do
+    out[#out + 1] = blocker(name, where_of(reply.abstract[name], reply, root), "is declared outside the project, and"
+                            .. " daukle/cmake does not yet carry another project as a dependency", DEPENDENCIES_ROW)
   end
 end
 
@@ -462,6 +478,18 @@ local function directory_include_blockers(fetched, writes, out)
       end
     end
   end
+end
+
+--- What blocks a project holding CMake files of another repository.
+--- @param directories the second result of `migrate_owned.of`
+local function foreign_directory_blockers(directories)
+  local out = {}
+  for _, directory in ipairs(directories) do
+    out[#out + 1] = blocker(directory, "CMakeLists.txt", "is another repository, and daukle/cmake does not yet carry"
+                            .. " one as a dependency; migrate the project without it, or once [sources] can name it",
+                            DEPENDENCIES_ROW)
+  end
+  return out
 end
 
 --- Every construct of the read model a migration cannot carry, in core's blocker shape.
@@ -481,9 +509,36 @@ local function of(reply, root, translated, writes, run_targets, fetched)
   for _, name in ipairs(names) do
     target_blockers(reply.targets[name], reply, root, entries[name], writes, run_targets, fetched, out)
   end
+  outside_interface_blockers(reply, root, out)
   directory_include_blockers(fetched, writes, out)
   initialising_variable_blockers(writes, out)
   return out
 end
 
-return { of = of }
+--- The keys whose paths into the old build `include_blockers` reports with the call that wrote what they hold.
+local INCLUDE_KEYS = { includes = true, systemIncludes = true }
+
+--- @implNote a path the translation takes from the old build reads as one of the project, because the read's build lies
+--- inside it, and it works until that directory is deleted.
+local function add_scratch_paths(value, construct, derived, out)
+  if type(value) == "table" then
+    for key, item in pairs(value) do
+      if not INCLUDE_KEYS[key] then add_scratch_paths(item, value.name or construct, derived, out) end
+    end
+  elseif type(value) == "string" and string.find(string.lower(value), string.lower(derived), 1, true) ~= nil then
+    out[#out + 1] = blocker(construct, "CMakeLists.txt", string.format('names "%s", which lies in the old build; keep'
+                            .. " the file in the project", value), LOGIC_ROW)
+  end
+end
+
+--- What blocks a manifest that names a path of the migration's own directory.
+--- @param derived that directory, relative to the project
+local function scratch_path_blockers(config, derived)
+  local out = {}
+  add_scratch_paths(config, "manifest", derived, out)
+  table.sort(out, function(left, right) return left.why < right.why end)
+  return out
+end
+
+return { of = of, scratch_path_blockers = scratch_path_blockers,
+         foreign_directory_blockers = foreign_directory_blockers }

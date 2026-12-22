@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(arguments LANGUAGES C)
+enable_testing()
+add_executable(app main.c)
+find_program(SHELL_PROGRAM NAMES sh cmd REQUIRED)
+add_test(NAME drives COMMAND app ${SHELL_PROGRAM})

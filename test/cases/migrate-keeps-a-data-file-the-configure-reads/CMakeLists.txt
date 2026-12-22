@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.20)
+project(reading LANGUAGES C)
+configure_file(words.txt ${CMAKE_BINARY_DIR}/words.txt COPYONLY)
+include(cmake/settings.cmake)
+add_executable(app main.c)
