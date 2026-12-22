@@ -618,7 +618,8 @@ once the result is proved (`D-280`; the design is `docs`' `superpowers/specs/202
    `build/daukle/<instance>/migrate-read` with a file API query, which reports every target as
    evaluated, after each `add_subdirectory`, `option`, `if`, function and `foreach` has run. A
    project declaring tests is also built there, because a multi-config generator names a test's
-   program only once it is built. This is the only time the project's CMake files run.
+   program only once it is built. The project's own CMake files run here, and again only when step 4 needs to
+   know how a test behaved before.
 2. **It translates** each target into a `targets` entry with its effective sources, includes,
    defines and compile options, all `PRIVATE`, CMake's own default flags left out; a link to an
    imported target becomes a `findPackages` entry, an interface library is folded into the targets
@@ -628,9 +629,18 @@ once the result is proved (`D-280`; the design is `docs`' `superpowers/specs/202
    `program = "cmake"` when it runs a project script with `-P` or one of CMake's `-E` commands that start
    no other program. The floor is the root file's own
    `cmake_minimum_required`, and the version is always `4.4`.
-3. **It proves** through core: both builds are described as a plan of their targets and tests
-   (`cmake:plan` writes the new one), and core compares the two byte for byte, naming the lines
-   that differ. The old CMake files then move to `build/daukle/migrate/old`.
+3. **It proves the build is the same** through core: both builds are described as a plan of their targets and
+   tests, and core compares the two byte for byte, naming the lines that differ.
+4. **It proves the project still works in a clean copy**, before anything moves (`lib/clean_copy.lua`, the task
+   `cmake:plan.clean-copy`, which only a migration runs). A new directory in the system's temporary one gets what the
+   project keeps: in a git tree the files git tracks, as they are on disk, and otherwise every file but those of a
+   build; never the CMake files that move aside, and nothing of the old build or of daukle's own directory but the
+   generated `CMakeLists.txt`. That copy is configured and built, and every test of the manifest runs there. A test
+   that fails is run in the old build too; one that passed there ends the migration with exit `4`, named with what it
+   could not find, and nothing moves. The copy is deleted either way, and no option skips it. It costs one run of
+   the tests, since the generated build is built in the copy alone, and one of the old tests that fail or are skipped.
+
+The old CMake files then move to `build/daukle/migrate/old`.
 
 **Every `option` is frozen** at the value the read configured with, and **install rules are not
 migrated**; both are printed as `daukle migrate: migrator cmake: ...` lines and do not block
@@ -649,15 +659,20 @@ with every script it includes or runs, and it must start no project, need no fil
 program the migration cannot follow. A tool of the machine has no form in the manifest, so a test that needs one
 blocks until it finds the tool itself.
 
-**What a test does without naming it is not seen**: a program that opens a removed file, or a program beside it,
-by a name of its own, a script that builds such a name, and a file the configure writes into the source tree.
-The proof compares plans and runs no test, so `cmake:test` is what shows these.
+**The answer can differ from one machine to the next.** Whether a text such as `/data/v1` is a path is asked of the
+machine that migrates: it blocks where `/data` exists and is carried as text where it does not. A value that is no
+path, such as a host name or a user's name a variable took from the machine, is carried as it was here.
+
+**What neither the reading nor the clean copy shows**: a run target, which nothing runs; a project without tests, of
+which only the build is proved; a test that expects a failure and now gets it for another reason; and, outside a git
+tree, a file the configure writes into the source tree.
 
 **A CMake file of another repository is never moved aside.** A directory above one that holds a `.git` of its own, or
 a link that leads out of the project, blocks once by name, because such a directory cannot yet be carried as a
 dependency. The project's own `.git` does not count.
 
-Exit codes: `0` migrated and proved, `3` blocked, `4` migrated but not proved, `1` the read failed.
+Exit codes: `0` migrated and proved, `3` blocked, `4` not proved, `daukle.toml` left to look at and nothing moved, `1`
+the read failed.
 
 ## Limits
 
