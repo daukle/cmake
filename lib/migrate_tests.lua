@@ -1,6 +1,7 @@
 local plan = daukle.require("lib/plan")
 local values = daukle.require("lib/values")
 local migrate_owned = daukle.require("lib/migrate_owned")
+local machine_files = daukle.require("lib/machine_files")
 local cmake_scripts = daukle.require("lib/cmake_scripts")
 
 local TESTING_ROW = "CMAKE-SURFACE.md: 8. Testing"
@@ -165,6 +166,8 @@ local function environment_why(assignment, name, value, seen, reply, root)
     return string.format('sets ENVIRONMENT to "%s", which is not a NAME=value daukle/cmake writes', assignment)
   elseif seen[string.upper(name)] then
     return string.format("sets %s twice in ENVIRONMENT, and daukle/cmake gives a test each variable once", name)
+  elseif machine_files.is_tool(value, reply) then
+    return string.format('sets %s in ENVIRONMENT to "%s", a tool of this machine', name, value)
   elseif values.escapes_cmake(value) then
     return string.format('sets %s to "%s" in ENVIRONMENT, which holds a character daukle/cmake refuses in a'
                          .. ' generated file', name, value)
@@ -236,12 +239,20 @@ local function place_of(text, reply, root, refuse)
   return { path = relative }
 end
 
+--- @implNote every other absolute argument is text: `/W4` and `/dev/null` start with a `/` too.
+local function refused_as_a_tool(path, reply, refuse)
+  if not machine_files.is_tool(path, reply) then return false end
+  refuse('passes "' .. path .. '", a tool of this machine')
+  return true
+end
+
 --- A configured argument as `daukle/cmake` declares one: a string, or a place with an optional prefix, such as
 --- `-DTOOL=` before a target's file.
 --- @param refuse function(why), called for what the argument holds that cannot be carried
 local function argument_of(text, reply, root, refuse)
   local whole = place_of(text, reply, root, refuse)
   if whole ~= nil then return whole end
+  if refused_as_a_tool(text, reply, refuse) then return text end
   local prefix, rest = string.match(text, "^([^=]+=)(.+)$")
   if prefix ~= nil and not values.escapes_cmake(prefix) then
     local place = place_of(rest, reply, root, refuse)
@@ -249,6 +260,7 @@ local function argument_of(text, reply, root, refuse)
       place.prefix = prefix
       return place
     end
+    if refused_as_a_tool(rest, reply, refuse) then return text end
   end
   refused_in_path(text, refuse)
   return text
