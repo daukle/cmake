@@ -377,7 +377,9 @@ local function why_of_command(command, script)
   if CONFIGURING_COMMANDS[command.name] or string.match(command.name, "^ctest_") then
     return "configures or builds a project"
   end
-  if command.name == "cmake_language" then return "runs commands through cmake_language, which cannot be followed" end
+  if command.name == "cmake_language" and (command.arguments[1] or {}).text ~= "EXIT" then
+    return "runs commands through cmake_language, which cannot be followed"
+  end
   local words = cmake_language.words_of(command.arguments, script.values)
   for _, word in ipairs(words) do
     local file = named_file(word, script)
