@@ -1,0 +1,5 @@
+foreach(name "data/a].txt" "data/ü x.txt" "data/two words.txt" "-C" "--add-file=x")
+  if(NOT EXISTS "${DATA}/../${name}")
+    message(FATAL_ERROR "no ${name}")
+  endif()
+endforeach()

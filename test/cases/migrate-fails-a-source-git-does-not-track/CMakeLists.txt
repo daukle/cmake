@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(understood LANGUAGES C)
+enable_testing()
+add_executable(app main.c)
+target_sources(app PRIVATE extra.c)
+add_test(NAME runs COMMAND app)

@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(understood LANGUAGES C)
+enable_testing()
+add_executable(app main.c)
+file(WRITE ${PROJECT_BINARY_DIR}/left.txt left)
+add_test(NAME makes COMMAND app make)
+add_test(NAME checks COMMAND app check)
+set_tests_properties(checks PROPERTIES DEPENDS makes)

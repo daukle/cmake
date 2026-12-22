@@ -569,7 +569,8 @@ local function test_entry(test, reply, root, blockers, understood)
   return entry
 end
 
---- Every listed test as `daukle/cmake` declares one, sorted by name, and what blocks the rest.
+--- Every listed test as `daukle/cmake` declares one, in the order it is declared, which ctest runs them in, and what
+--- blocks the rest.
 --- @return tests, blockers
 --- @param understood what the read knows of the old build, nil for the generated build: `{ reply, root, writes, left,
 --- found, moved, read_source }`, the last a function(relative) -> the text of a project file, or nil
@@ -579,7 +580,6 @@ local function of(listed_tests, reply, root, understood)
     local entry = test_entry(test, reply, root, blockers, understood)
     if entry ~= nil then tests[#tests + 1] = entry end
   end
-  table.sort(tests, function(left, right) return left.name < right.name end)
   return tests, blockers
 end
 

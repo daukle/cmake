@@ -6,6 +6,7 @@ local migrate_run_targets = daukle.require("lib/migrate_run_targets")
 local migrate_owned = daukle.require("lib/migrate_owned")
 local build_tree = daukle.require("lib/build_tree")
 local host_paths = daukle.require("lib/host_paths")
+local clean_copy = daukle.require("lib/clean_copy")
 local migrate_fetched = daukle.require("lib/migrate_fetched")
 
 local READ_DIR = "migrate-read"
@@ -49,6 +50,7 @@ end
 local function plan_lines(tests)
   local lines = {}
   for _, test in ipairs(tests) do lines[#lines + 1] = migrate_tests.plan_line(test) end
+  table.sort(lines)
   return lines
 end
 
@@ -114,6 +116,7 @@ end
 local function read(context, provision)
   local cmake = provision(context, CMAKE_VERSION, "cmake")
   local read_dir = read_dir_from_project(context)
+  clean_copy.remove_copy(cmake, derived_of(context))
   daukle.exec(cmake, { "-E", "rm", "-rf", read_dir }, { cwd = context.dir or "." })
   file_api.write_query(READ_DIR)
   local configured = daukle.exec(cmake, { "-S", ".", "-B", read_dir, "-DCMAKE_BUILD_TYPE=" .. BUILD_TYPE,

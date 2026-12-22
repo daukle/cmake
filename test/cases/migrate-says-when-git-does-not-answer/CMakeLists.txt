@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.20)
+project(understood LANGUAGES C)
+enable_testing()
+add_executable(app main.c)
+add_test(NAME runs COMMAND app data/in.txt WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})

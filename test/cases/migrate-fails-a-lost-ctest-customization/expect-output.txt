@@ -1,1 +1,1 @@
-a clean copy of the migrated project fails the test "prepared", which passes before the migration; it printed: missing
+a clean copy of the migrated project fails the test "prepared", which passes before the migration; delete daukle.toml before trying again; it printed: missing

@@ -421,6 +421,18 @@ local function tests_to_prove(spec)
   return out
 end
 
+--- Every source the manifest names, relative to the directory the task runs in.
+--- @param instance_root the instance's own directory, and `root` the one the task runs in, both absolute
+local function sources_to_prove(spec, instance_root, root)
+  local out = {}
+  for _, target in ipairs(spec.targets) do
+    for _, source in ipairs(target.sources) do
+      out[#out + 1] = plan.project_relative(source, plan.normalised(instance_root), root) or source
+    end
+  end
+  return out
+end
+
 --- The proof of a migration: the plan core compares, and the migrated project built and tested in a clean copy.
 --- @implNote the plan's tests are listed in the copy, because ctest leaves out the command of a program not built yet:
 --- listing them in the project would build the project a second time.
@@ -441,7 +453,8 @@ daukle.task{
         end,
         list = function(build, copy)
           return migrate_tests.listed(ctest, build, spec.buildType, { from = copy, to = root })
-        end }, tests_to_prove(spec))
+        end }, tests_to_prove(spec),
+        sources_to_prove(spec, reply.source_root .. "/" .. context.root, root))
     end)
   end,
 }

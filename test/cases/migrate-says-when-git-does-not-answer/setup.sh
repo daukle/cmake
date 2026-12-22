@@ -1,0 +1,1 @@
+echo 'gitdir: nowhere' > .git
