@@ -1,0 +1,5 @@
+{
+  "format": 4,
+  "name": "cmake",
+  "description": "The cmake toolchain plugin for daukle"
+}
